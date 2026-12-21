@@ -261,7 +261,7 @@ swift test
 | 녹음 임시 파일 | `/tmp` (`zerotype-<uuid>.wav`) | 녹음 종료/취소 즉시 삭제 |
 
 - **클립보드 보호**: 자동 붙여넣기 후 약 `350ms` 뒤, 사용자가 새로 복사하지 않은 경우(`changeCount` 동일)에만 기존 클립보드를 복원합니다.
-- **Git 안전**: `.gitignore`에 `.build/`, `.swiftpm/`, `dist/`, `.DS_Store`가 등록되어 있습니다. API 키는 저장소 외부(`~/Library/Application Support/ZeroType/`)에만 저장됩니다.
+- **Git 안전**: `.gitignore`에 `.env*`, `secrets.json`, API 키/자격증명(`*apikey*`, `*api_key*`, `*credentials*.json`, `*secret*.json`), 서명 키/프로비저닝(`*.pem`, `*.key`, `*.p8`, `*.p12`, `*.cer`, `*.crt`, `*.mobileprovision`, `*.provisionprofile`), 개인 로컬 설정(`*.local.xcconfig`, `*.local`), 런타임 데이터(`history.json`, `settings.json`, `bridge-*.json`), 오디오 파일(`*.wav`, `*.m4a` 등), 빌드/IDE 산출물(`.build/`, `.swiftpm/`, `dist/`, `DerivedData/` 등)이 등록되어 있습니다. API 키는 저장소 외부(`~/Library/Application Support/ZeroType/`)에만 저장됩니다.
 
 ---
 
@@ -291,8 +291,9 @@ ZeroType은 `ZeroTypeCore`(AI 클라이언트·자동 폴백·프롬프트·저�
 open iOS/ZeroTypeiOS.xcodeproj
 ```
 
-1. 개인 Apple ID로 설치할 경우 [iOS/Config.xcconfig](iOS/Config.xcconfig)에서 본인만의 고유 접두사로 변경하세요:
+1. 개인 Apple ID로 설치할 경우 [iOS/Config.xcconfig](iOS/Config.xcconfig)를 직접 수정하지 말고, Git에서 제외되는 `iOS/Config.local.xcconfig` 파일을 만들어 본인만의 값을 입력하세요:
    ```text
+   DEVELOPMENT_TEAM = <본인_TEAM_ID>
    BUNDLE_ID_PREFIX = com.<본인이름>.zerotype
    APP_GROUP_ID = group.com.<본인이름>.zerotype.shared
    ```

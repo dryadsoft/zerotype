@@ -1,7 +1,74 @@
+# Build & Package Artifacts
 .build/
 .swiftpm/
 dist/
-.DS_Store
+build/
+DerivedData/
+*.app/
+*.ipa
+*.xcarchive/
+*.dSYM/
+*.dSYM.zip
+
+# Secrets, API Keys & Environment Files
+.env
+.env.*
+!.env.example
+secrets.json
+*.secret
+*.secrets
+*secret*.json
+*credentials*.json
+*apikey*
+*api_key*
+.api_keys*
+*.pem
+*.key
+*.p8
+*.p12
+*.cer
+*.crt
+*.mobileprovision
+*.provisionprofile
+
+# Local Personal / Signing Overrides & Runtime User Data
+iOS/Config.local.xcconfig
+*.local.xcconfig
+*.local
+*.local.json
+*.local.plist
+history.json
+settings.json
+bridge-*.json
+
+# Temporary Audio Recordings
+*.wav
+*.m4a
+*.mp3
+*.caf
+*.aac
+
+# Xcode & IDE User State
 xcuserdata/
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+*.hmap
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+.vscode/
+.idea/
+
+# macOS & Editor Temp Files
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+*.log
+*.swp
+*.swo
