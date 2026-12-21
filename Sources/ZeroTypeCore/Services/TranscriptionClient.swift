@@ -109,7 +109,8 @@ public final class CloudDictationService: DictationProviderClient, @unchecked Se
         return DictationResult(
             rawTranscript: rawResult.rawTranscript?.trimmingCharacters(in: .whitespacesAndNewlines),
             polishedText: cleanedText,
-            provider: rawResult.provider
+            provider: rawResult.provider,
+            modelName: rawResult.modelName
         )
     }
 
@@ -177,6 +178,25 @@ public final class CloudDictationService: DictationProviderClient, @unchecked Se
         }
 
         throw DictationError.missingAPIKey(settings.provider)
+    }
+
+    public func listAvailableGeminiModels(apiKey: String) async throws -> [String] {
+        try await listAvailableModels(for: .gemini, apiKey: apiKey)
+    }
+
+    public func listAvailableModels(for provider: AIProvider, apiKey: String) async throws -> [String] {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw DictationError.missingAPIKey(provider)
+        }
+        switch provider {
+        case .gemini:
+            return try await geminiClient.listAvailableModels(apiKey: trimmedKey)
+        case .openai:
+            return try await openAIClient.listAvailableModels(apiKey: trimmedKey)
+        case .groq:
+            return try await groqClient.listAvailableModels(apiKey: trimmedKey)
+        }
     }
 
     public func testConnection(settings: AppSettings, apiKey: String) async throws {
@@ -297,16 +317,18 @@ struct OpenAICompatiblePipeline: Sendable {
 
             return DictationResult(
                 rawTranscript: trimmedRaw,
-                polishedText: edited,
-                provider: provider
+                polishedText: edited.content,
+                provider: provider,
+                modelName: edited.usedModel
             )
         }
 
-        guard settings.enableAICleanup else {
+        guard settings.isCleanupActive else {
             return DictationResult(
                 rawTranscript: trimmedRaw,
                 polishedText: trimmedRaw,
-                provider: provider
+                provider: provider,
+                modelName: sttModel
             )
         }
 
@@ -320,17 +342,95 @@ struct OpenAICompatiblePipeline: Sendable {
 
         return DictationResult(
             rawTranscript: trimmedRaw,
-            polishedText: polished,
-            provider: provider
+            polishedText: polished.content,
+            provider: provider,
+            modelName: polished.usedModel
         )
     }
 
-    func testConnection(apiKey: String) async throws {
+    func testConnection(
+        cleanupModel: String,
+        enableCleanup: Bool,
+        apiKey: String
+    ) async throws {
+        let rawIDs = try await fetchModelIDs(apiKey: apiKey)
+        if enableCleanup, !rawIDs.isEmpty, !rawIDs.contains(cleanupModel) {
+            let suggestions = Self.rankChatModels(from: rawIDs, provider: provider).prefix(3)
+            let hint = suggestions.isEmpty ? "" : " 추천 모델: \(suggestions.joined(separator: ", "))"
+            throw DictationError.httpError(
+                statusCode: 404,
+                message: "다듬기 모델 '\(cleanupModel)'을 사용할 수 없습니다.\(hint)"
+            )
+        }
+    }
+
+    func listChatModels(apiKey: String) async throws -> [String] {
+        let rawIDs = try await fetchModelIDs(apiKey: apiKey)
+        return Self.rankChatModels(from: rawIDs, provider: provider)
+    }
+
+    private func fetchModelIDs(apiKey: String) async throws -> [String] {
         var request = URLRequest(url: modelsURL)
         request.httpMethod = "GET"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 15
-        _ = try await HTTPClientHelper.perform(request, using: session)
+        let data = try await HTTPClientHelper.perform(request, using: session)
+        struct ModelListResponse: Decodable {
+            struct ModelInfo: Decodable {
+                let id: String
+            }
+            let data: [ModelInfo]?
+        }
+        guard let decoded = try? JSONDecoder().decode(ModelListResponse.self, from: data) else {
+            return []
+        }
+        return (decoded.data ?? []).map(\.id)
+    }
+
+    private static func rankChatModels(from ids: [String], provider: AIProvider) -> [String] {
+        let excludedSubstrings = [
+            "whisper", "tts", "embed", "guard", "safeguard", "playai",
+            "orpheus", "audio", "realtime", "image", "dall-e", "moderation",
+            "transcribe", "sora", "search", "davinci", "babbage", "omni-moderation",
+            "codex", "compound-mini"
+        ]
+        var seen = Set<String>()
+        let filtered = ids.filter { id in
+            let lower = id.lowercased()
+            guard !excludedSubstrings.contains(where: { lower.contains($0) }) else { return false }
+            return seen.insert(id).inserted
+        }
+
+        let priority: (String) -> (Int, String) = { id in
+            let lower = id.lowercased()
+            switch provider {
+            case .groq:
+                if lower == "openai/gpt-oss-120b" { return (100, id) }
+                if lower == "openai/gpt-oss-20b" { return (95, id) }
+                if lower.contains("gpt-oss") { return (90, id) }
+                if lower.contains("qwen") { return (80, id) }
+                if lower.contains("llama-3.3") { return (70, id) }
+                if lower.contains("llama-3.1-8b") { return (65, id) }
+                if lower.contains("llama") { return (60, id) }
+                return (10, id)
+            case .openai:
+                if lower == "gpt-4o-mini" { return (100, id) }
+                if lower == "gpt-5-mini" { return (95, id) }
+                if lower == "gpt-4.1-mini" { return (90, id) }
+                if lower == "gpt-4o" { return (85, id) }
+                if lower.contains("mini") { return (70, id) }
+                return (10, id)
+            case .gemini:
+                return (10, id)
+            }
+        }
+
+        return filtered.sorted { lhs, rhs in
+            let lp = priority(lhs)
+            let rp = priority(rhs)
+            if lp.0 != rp.0 { return lp.0 > rp.0 }
+            return lp.1 < rp.1
+        }
     }
 
     private func transcribe(
@@ -377,17 +477,18 @@ struct OpenAICompatiblePipeline: Sendable {
         model: String,
         settings: AppSettings,
         apiKey: String
-    ) async throws -> String {
+    ) async throws -> (content: String, usedModel: String) {
         let systemPrompt = CleanupPromptBuilder.buildCleanupSystemPrompt(
+            style: settings.cleanupStyle,
             languageHint: settings.languageHint,
             personalDictionary: settings.personalDictionary,
             customInstructions: settings.customInstructions
         )
 
-        return try await runChatCompletion(
+        return try await runChatCompletionWithFallback(
             systemPrompt: systemPrompt,
             userPrompt: "<transcript>\n\(rawTranscript)\n</transcript>",
-            model: model,
+            preferredModel: model,
             apiKey: apiKey,
             parseErrorLabel: "AI 다듬기 응답 파싱 실패"
         )
@@ -399,7 +500,7 @@ struct OpenAICompatiblePipeline: Sendable {
         model: String,
         settings: AppSettings,
         apiKey: String
-    ) async throws -> String {
+    ) async throws -> (content: String, usedModel: String) {
         let systemPrompt = CleanupPromptBuilder.buildSpeakToEditSystemPrompt(
             languageHint: settings.languageHint,
             personalDictionary: settings.personalDictionary,
@@ -415,13 +516,65 @@ struct OpenAICompatiblePipeline: Sendable {
         </instruction>
         """
 
-        return try await runChatCompletion(
+        return try await runChatCompletionWithFallback(
             systemPrompt: systemPrompt,
             userPrompt: userPrompt,
-            model: model,
+            preferredModel: model,
             apiKey: apiKey,
             parseErrorLabel: "AI 편집 응답 파싱 실패"
         )
+    }
+
+    private func runChatCompletionWithFallback(
+        systemPrompt: String,
+        userPrompt: String,
+        preferredModel: String,
+        apiKey: String,
+        parseErrorLabel: String
+    ) async throws -> (content: String, usedModel: String) {
+        do {
+            let content = try await runChatCompletion(
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                model: preferredModel,
+                apiKey: apiKey,
+                parseErrorLabel: parseErrorLabel
+            )
+            return (content, preferredModel)
+        } catch let primaryError as DictationError {
+            guard Self.isRetiredModelError(primaryError) else {
+                throw primaryError
+            }
+            let candidates = (try? await listChatModels(apiKey: apiKey))?
+                .filter { $0.lowercased() != preferredModel.lowercased() }
+                .prefix(3) ?? []
+
+            for candidate in candidates {
+                if let content = try? await runChatCompletion(
+                    systemPrompt: systemPrompt,
+                    userPrompt: userPrompt,
+                    model: candidate,
+                    apiKey: apiKey,
+                    parseErrorLabel: parseErrorLabel
+                ) {
+                    return (content, candidate)
+                }
+            }
+            throw primaryError
+        }
+    }
+
+    private static func isRetiredModelError(_ error: DictationError) -> Bool {
+        guard case .httpError(let statusCode, let message) = error else { return false }
+        if statusCode == 404 { return true }
+        if statusCode == 400 {
+            let lower = message.lowercased()
+            return lower.contains("decommission")
+                || lower.contains("model_not_found")
+                || lower.contains("does not exist")
+                || lower.contains("not supported")
+        }
+        return false
     }
 
     private func runChatCompletion(

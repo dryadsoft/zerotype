@@ -1,10 +1,12 @@
 import AppKit
 import Combine
 import Foundation
+import os
 import ZeroTypeCore
 
 @MainActor
 final class AppController: ObservableObject {
+    nonisolated private static let logger = Logger(subsystem: "com.zerotype.app", category: "Dictation")
     @Published var settings: AppSettings {
         didSet {
             settingsStore.save(settings)
@@ -15,8 +17,11 @@ final class AppController: ObservableObject {
     }
     @Published private(set) var phase: DictationPhase = .idle
     @Published private(set) var history: [DictationEntry] = []
+    @Published private(set) var isMicTesting = false
+    @Published private(set) var micTestLevel: Float = 0
 
     let permissionManager = PermissionManager()
+    let audioDeviceManager = AudioInputDeviceManager()
 
     private let settingsStore = SettingsStore()
     private let secretStore = FileSecretStore()
@@ -97,6 +102,12 @@ final class AppController: ObservableObject {
         settingsWindowController.show()
     }
 
+    func keepSettingsWindowInFront() {
+        DispatchQueue.main.async { [weak self] in
+            self?.settingsWindowController.bringToFrontIfVisible()
+        }
+    }
+
     func effectiveAPIKey(for provider: AIProvider) -> String {
         secretStore.apiKey(for: provider)
     }
@@ -119,7 +130,21 @@ final class AppController: ObservableObject {
     }
 
     func testConnection(using apiKey: String) async throws {
-        try await dictationService.testConnection(settings: settings, apiKey: apiKey)
+        try await testConnection(for: settings.provider, using: apiKey)
+    }
+
+    func testConnection(for provider: AIProvider, using apiKey: String) async throws {
+        var testSettings = settings
+        testSettings.provider = provider
+        try await dictationService.testConnection(settings: testSettings, apiKey: apiKey)
+    }
+
+    func fetchAvailableGeminiModels(using apiKey: String) async throws -> [String] {
+        try await fetchAvailableModels(for: .gemini, using: apiKey)
+    }
+
+    func fetchAvailableModels(for provider: AIProvider, using apiKey: String) async throws -> [String] {
+        try await dictationService.listAvailableModels(for: provider, apiKey: apiKey)
     }
 
     func copyEntry(_ entry: DictationEntry) {
@@ -129,6 +154,52 @@ final class AppController: ObservableObject {
     func clearHistory() {
         historyStore.clear()
         history = []
+    }
+
+    var activeInputDevice: AudioInputDevice? {
+        audioDeviceManager.currentInputDevice(preferredUID: settings.selectedInputDeviceUID)
+    }
+
+    var activeInputDeviceName: String {
+        audioDeviceManager.activeInputDeviceName(preferredUID: settings.selectedInputDeviceUID)
+    }
+
+    func toggleMicTest() {
+        if isMicTesting {
+            stopMicTest()
+            return
+        }
+        guard !audioRecorder.isRecording, !phase.isProcessing else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let micGranted = await self.permissionManager.requestMicrophoneAccess()
+            guard micGranted else {
+                self.reportError("마이크 권한이 필요합니다. 설정 > 권한에서 허용해주세요.")
+                return
+            }
+            do {
+                let device = self.audioDeviceManager.resolveInputDevice(preferredUID: self.settings.selectedInputDeviceUID)
+                try self.audioRecorder.startMicMonitor(targetDevice: device) { [weak self] level in
+                    self?.micTestLevel = level
+                }
+                self.isMicTesting = true
+            } catch {
+                self.isMicTesting = false
+                self.micTestLevel = 0
+                self.reportError(error.localizedDescription)
+            }
+        }
+    }
+
+    func stopMicTest() {
+        audioRecorder.stopMicMonitor()
+        isMicTesting = false
+        micTestLevel = 0
+    }
+
+    func setCleanupStyle(_ style: CleanupStyle) {
+        settings.cleanupStyle = style
+        settings.enableAICleanup = (style != .raw)
     }
 
     func toggleRecordingFromMenu() {
@@ -177,13 +248,19 @@ final class AppController: ObservableObject {
             }
 
             do {
+                self.stopMicTest()
                 self.selectionCaptureTask?.cancel()
                 self.activeSelectedText = nil
 
-                try self.audioRecorder.startRecording()
+                let targetDevice = self.audioDeviceManager.resolveInputDevice(preferredUID: self.settings.selectedInputDeviceUID)
+                try self.audioRecorder.startRecording(targetDevice: targetDevice)
                 self.phase = .recording
                 self.hudController.showRecording()
-                self.playSound(named: "Tink")
+
+                // Avoid opening a Bluetooth output stream simultaneously with HFP input activation
+                if targetDevice?.isBluetooth != true {
+                    self.playSound(named: "Tink")
+                }
 
                 if shouldCaptureSelection {
                     self.selectionCaptureTask = Task { @MainActor [weak self] in
@@ -226,9 +303,12 @@ final class AppController: ObservableObject {
         }
 
         // Ignore completely silent captures
-        guard recorded.peakPowerDB > -65 else {
+        guard recorded.sampleCount > 0, recorded.peakPowerDB > -58 else {
             pendingSelectionTask?.cancel()
-            reportError("감지된 음성이 없습니다.")
+            Self.logger.warning(
+                "Silence detected on device=\(recorded.deviceName, privacy: .public) samples=\(recorded.sampleCount) peakDB=\(recorded.peakPowerDB, format: .fixed(precision: 1)) rmsDB=\(recorded.rmsDB, format: .fixed(precision: 1))"
+            )
+            reportError("마이크(\(recorded.deviceName))에서 소리가 감지되지 않았습니다. 설정에서 마이크를 변경해보세요.")
             return
         }
 
@@ -238,9 +318,10 @@ final class AppController: ObservableObject {
         if initialIsEdit && currentSettings.provider == .gemini {
             phase = .editing
         } else {
-            phase = currentSettings.provider == .gemini && currentSettings.enableAICleanup ? .cleaning : .transcribing
+            phase = currentSettings.provider == .gemini && currentSettings.isCleanupActive ? .cleaning : .transcribing
         }
-        hudController.showProcessing(phase)
+        let initialLabel = phase == .cleaning ? currentSettings.cleanupStyle.processingLabel : nil
+        hudController.showProcessing(phase, labelOverride: initialLabel)
 
         processingTask?.cancel()
         processingTask = Task { @MainActor [weak self] in
@@ -269,8 +350,14 @@ final class AppController: ObservableObject {
                         Task { @MainActor [weak self] in
                             guard let self, self.phase.isProcessing else { return }
                             self.phase = stage
-                            self.hudController.showProcessing(stage)
+                            let override = (stage == .cleaning) ? currentSettings.cleanupStyle.processingLabel : nil
+                            self.hudController.showProcessing(stage, labelOverride: override)
                         }
+                    },
+                    onFallback: { from, to, error in
+                        Self.logger.warning(
+                            "Provider failover \(from.displayName, privacy: .public) -> \(to.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                        )
                     }
                 )
 
@@ -278,8 +365,10 @@ final class AppController: ObservableObject {
                     rawTranscript: result.rawTranscript,
                     polishedText: result.polishedText,
                     provider: result.provider,
+                    modelName: result.modelName,
                     durationSeconds: recorded.duration,
                     mode: selectedText != nil ? .edit : .dictation,
+                    cleanupStyle: selectedText != nil ? nil : currentSettings.cleanupStyle,
                     sourceText: selectedText
                 )
                 self.history = self.historyStore.append(entry)
@@ -290,6 +379,8 @@ final class AppController: ObservableObject {
                     restoreClipboard: currentSettings.restoreClipboard
                 )
 
+                let modeLabel = selectedText != nil ? "편집" : currentSettings.cleanupStyle.shortName
+                let successSubtitle = "\(entry.aiDisplayLabel) · \(modeLabel)"
                 let fallbackPrefix = result.provider != currentSettings.provider
                     ? "[\(result.provider.displayName)] "
                     : ""
@@ -297,13 +388,13 @@ final class AppController: ObservableObject {
                 switch outcome {
                 case .pasted:
                     self.phase = .success(result.polishedText)
-                    self.hudController.showSuccess(fallbackPrefix + result.polishedText, isWarning: false)
+                    self.hudController.showSuccess(fallbackPrefix + result.polishedText, subtitle: successSubtitle, isWarning: false)
                 case .copiedOnlyAccessibilityMissing:
                     self.phase = .success(result.polishedText)
-                    self.hudController.showSuccess(fallbackPrefix + "복사됨 (자동 붙여넣기: 손쉬운 사용 허용 필요)", isWarning: true)
+                    self.hudController.showSuccess(fallbackPrefix + "복사됨 (자동 붙여넣기: 손쉬운 사용 허용 필요)", subtitle: successSubtitle, isWarning: true)
                 case .copiedOnlyAutoPasteDisabled:
                     self.phase = .success(result.polishedText)
-                    self.hudController.showSuccess(fallbackPrefix + "클립보드 복사됨: \(result.polishedText)", isWarning: false)
+                    self.hudController.showSuccess(fallbackPrefix + "클립보드 복사됨: \(result.polishedText)", subtitle: successSubtitle, isWarning: false)
                 }
 
                 self.playSound(named: "Pop")
@@ -315,6 +406,11 @@ final class AppController: ObservableObject {
                         self.phase = .idle
                     }
                 }
+            } catch DictationError.emptySpeech {
+                Self.logger.warning(
+                    "Empty speech from provider despite non-silent audio device=\(recorded.deviceName, privacy: .public) peakDB=\(recorded.peakPowerDB, format: .fixed(precision: 1)) rmsDB=\(recorded.rmsDB, format: .fixed(precision: 1))"
+                )
+                self.reportError("음성이 인식되지 않았습니다 (\(recorded.deviceName)). 마이크 설정이나 주변 소음을 확인해주세요.")
             } catch {
                 self.reportError(error.localizedDescription)
             }

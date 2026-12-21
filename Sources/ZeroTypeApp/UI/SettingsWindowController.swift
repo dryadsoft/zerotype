@@ -16,7 +16,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             let rootView = SettingsView(
                 controller: controller,
-                permissions: controller.permissionManager
+                permissions: controller.permissionManager,
+                audioDeviceManager: controller.audioDeviceManager
             )
             let hostingController = NSHostingController(rootView: rootView)
             let newWindow = NSWindow(contentViewController: hostingController)
@@ -25,6 +26,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             newWindow.setContentSize(NSSize(width: 560, height: 500))
             newWindow.center()
             newWindow.isReleasedWhenClosed = false
+            newWindow.hidesOnDeactivate = false
+            newWindow.collectionBehavior = [.moveToActiveSpace]
             newWindow.delegate = self
             window = newWindow
         }
@@ -32,5 +35,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         controller.permissionManager.refresh()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func bringToFrontIfVisible() {
+        guard let window, window.isVisible else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        controller?.stopMicTest()
     }
 }

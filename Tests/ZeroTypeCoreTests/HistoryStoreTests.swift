@@ -64,14 +64,19 @@ final class HistoryStoreTests: XCTestCase {
             rawTranscript: "더 정중하게 바꿔줘",
             polishedText: "확인 부탁드립니다.",
             provider: .gemini,
+            modelName: "gemini-3.5-flash-lite",
             durationSeconds: 2.1,
             mode: .edit,
+            cleanupStyle: .formal,
             sourceText: "이거 확인해줘."
         )
         store.append(editEntry)
 
         let reloaded = store.load()
         XCTAssertEqual(reloaded.first?.mode, .edit)
+        XCTAssertEqual(reloaded.first?.modelName, "gemini-3.5-flash-lite")
+        XCTAssertEqual(reloaded.first?.cleanupStyle, .formal)
+        XCTAssertEqual(reloaded.first?.aiDisplayLabel, "Gemini · gemini-3.5-flash-lite")
         XCTAssertEqual(reloaded.first?.sourceText, "이거 확인해줘.")
 
         let legacyJSON = """
@@ -81,6 +86,9 @@ final class HistoryStoreTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let legacyEntries = try decoder.decode([DictationEntry].self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(legacyEntries.first?.mode, .dictation)
+        XCTAssertNil(legacyEntries.first?.modelName)
+        XCTAssertNil(legacyEntries.first?.cleanupStyle)
+        XCTAssertEqual(legacyEntries.first?.aiDisplayLabel, "Gemini")
         XCTAssertNil(legacyEntries.first?.sourceText)
     }
 }

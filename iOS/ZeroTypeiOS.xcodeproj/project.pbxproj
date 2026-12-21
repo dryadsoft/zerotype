@@ -1,0 +1,479 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		BDE42B6B4CBA9788830093CF /* SharedAppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 085F47007D8D0ED2EE5F85CC /* SharedAppConfig.swift */; };
+		421428F8CCD6B46B8A8CF449 /* SharedAppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 085F47007D8D0ED2EE5F85CC /* SharedAppConfig.swift */; };
+		C17AAEA8A057B814BF90FCB0 /* DarwinNotificationHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDAD24A742C083899A5A0920 /* DarwinNotificationHelper.swift */; };
+		5BDEADF29119FE7B8AD1FBA6 /* DarwinNotificationHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDAD24A742C083899A5A0920 /* DarwinNotificationHelper.swift */; };
+		84C39A001DF58622BE6B1AE5 /* ZeroTypeiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69F23C11697B8BDF1B3652BA /* ZeroTypeiOSApp.swift */; };
+		CE40A27BE9F129986726BE7E /* IOSAppController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DCBBFF9CA851CB0D8FBCE73 /* IOSAppController.swift */; };
+		2E87E7906D3808A5455AF325 /* IOSAudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CDD432BE39FE7FB4562118B /* IOSAudioRecorder.swift */; };
+		12C587B6EF80F39FE715FFE3 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E57705E33889275F4A41C6 /* ContentView.swift */; };
+		28DD07072473EE93610E2988 /* DictateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0555940B213466478F67680 /* DictateView.swift */; };
+		2061652C7D3D5C921364C125 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CB9990D6CBD46E465F204EC /* HistoryView.swift */; };
+		7F4B7380FABDB3C2DD2798DB /* IOSSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD65EC0DD61B6848F0AA5204 /* IOSSettingsView.swift */; };
+		8D09A402E2DF1A60C263081D /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C877F5637DB5B2153FF4187A /* KeyboardView.swift */; };
+		73D3C73487A29394DA8BDD82 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 428B13DDEB3C9D7B0565B4F7 /* KeyboardViewController.swift */; };
+		88A60FA409298C9349605157 /* ZeroTypeCore in Frameworks */ = {isa = PBXBuildFile; productRef = BEA7249ACBE3F3594A614468 /* ZeroTypeCore */; };
+		2DA8D702A4D5B9476E8B0CAF /* ZeroTypeCore in Frameworks */ = {isa = PBXBuildFile; productRef = 724B13D3DCDA0D5650701806 /* ZeroTypeCore */; };
+		0A9B8D125518F9A13C7939F9 /* ZeroTypeKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BDB4EF33E452A19941980980 /* ZeroTypeKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B5E0216E1675787DD91E2248 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E11DF0A9E222F9D96FD6F5E8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 198D5B5D4D9019AFA4ADA186;
+			remoteInfo = ZeroTypeKeyboard;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		9F82CC8611C7A194F5369049 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				0A9B8D125518F9A13C7939F9 /* ZeroTypeKeyboard.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		23BC123AE85B101A289B1604 /* ZeroTypeiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZeroTypeiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BDB4EF33E452A19941980980 /* ZeroTypeKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ZeroTypeKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		03AB139BD7720464DD8482AC /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Config.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		EDF20F493F56EC73356239AC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = ZeroTypeiOS/Info.plist; sourceTree = "<group>"; };
+		8CB1BBF06F2A1CB2013DF198 /* ZeroTypeiOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = ZeroTypeiOS.entitlements; path = ZeroTypeiOS/ZeroTypeiOS.entitlements; sourceTree = "<group>"; };
+		909A10956AE36256CD3B44A6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = ZeroTypeKeyboard/Info.plist; sourceTree = "<group>"; };
+		251CA8C05ED1BE1BA129525E /* ZeroTypeKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = ZeroTypeKeyboard.entitlements; path = ZeroTypeKeyboard/ZeroTypeKeyboard.entitlements; sourceTree = "<group>"; };
+		085F47007D8D0ED2EE5F85CC /* SharedAppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SharedAppConfig.swift; path = Shared/SharedAppConfig.swift; sourceTree = "<group>"; };
+		FDAD24A742C083899A5A0920 /* DarwinNotificationHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DarwinNotificationHelper.swift; path = Shared/DarwinNotificationHelper.swift; sourceTree = "<group>"; };
+		69F23C11697B8BDF1B3652BA /* ZeroTypeiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ZeroTypeiOSApp.swift; path = ZeroTypeiOS/ZeroTypeiOSApp.swift; sourceTree = "<group>"; };
+		3DCBBFF9CA851CB0D8FBCE73 /* IOSAppController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSAppController.swift; path = ZeroTypeiOS/IOSAppController.swift; sourceTree = "<group>"; };
+		1CDD432BE39FE7FB4562118B /* IOSAudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSAudioRecorder.swift; path = ZeroTypeiOS/Audio/IOSAudioRecorder.swift; sourceTree = "<group>"; };
+		64E57705E33889275F4A41C6 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ContentView.swift; path = ZeroTypeiOS/Views/ContentView.swift; sourceTree = "<group>"; };
+		B0555940B213466478F67680 /* DictateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DictateView.swift; path = ZeroTypeiOS/Views/DictateView.swift; sourceTree = "<group>"; };
+		6CB9990D6CBD46E465F204EC /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryView.swift; path = ZeroTypeiOS/Views/HistoryView.swift; sourceTree = "<group>"; };
+		BD65EC0DD61B6848F0AA5204 /* IOSSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSSettingsView.swift; path = ZeroTypeiOS/Views/IOSSettingsView.swift; sourceTree = "<group>"; };
+		C877F5637DB5B2153FF4187A /* KeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KeyboardView.swift; path = ZeroTypeKeyboard/KeyboardView.swift; sourceTree = "<group>"; };
+		428B13DDEB3C9D7B0565B4F7 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KeyboardViewController.swift; path = ZeroTypeKeyboard/KeyboardViewController.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		5B4CE2BD6010F41117CC8E02 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				88A60FA409298C9349605157 /* ZeroTypeCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E7912E5251F0E6B31DC0C43 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2DA8D702A4D5B9476E8B0CAF /* ZeroTypeCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0D26E4AFA872D7795239EECC = {
+			isa = PBXGroup;
+			children = (
+				03AB139BD7720464DD8482AC /* Config.xcconfig */,
+				60FA54219578E18C9C15BA86 /* Shared */,
+				66879B89D4515FCDE9846F31 /* ZeroTypeiOS */,
+				B847FA23B8A0BE770F11D00D /* ZeroTypeKeyboard */,
+				276146862ECEE624CE1D4E5C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		276146862ECEE624CE1D4E5C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				23BC123AE85B101A289B1604 /* ZeroTypeiOS.app */,
+				BDB4EF33E452A19941980980 /* ZeroTypeKeyboard.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		60FA54219578E18C9C15BA86 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				085F47007D8D0ED2EE5F85CC,
+				FDAD24A742C083899A5A0920,
+			);
+			name = Shared;
+			sourceTree = "<group>";
+		};
+		66879B89D4515FCDE9846F31 /* ZeroTypeiOS */ = {
+			isa = PBXGroup;
+			children = (
+				69F23C11697B8BDF1B3652BA,
+				3DCBBFF9CA851CB0D8FBCE73,
+				4B9F55A4CE7BB1A934860502 /* Audio */,
+				890963876AE4AF76093B61FA /* Views */,
+				EDF20F493F56EC73356239AC /* Info.plist */,
+				8CB1BBF06F2A1CB2013DF198 /* ZeroTypeiOS.entitlements */,
+			);
+			name = ZeroTypeiOS;
+			sourceTree = "<group>";
+		};
+		4B9F55A4CE7BB1A934860502 /* Audio */ = {
+			isa = PBXGroup;
+			children = (
+				1CDD432BE39FE7FB4562118B,
+			);
+			name = Audio;
+			sourceTree = "<group>";
+		};
+		890963876AE4AF76093B61FA /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				64E57705E33889275F4A41C6,
+				B0555940B213466478F67680,
+				6CB9990D6CBD46E465F204EC,
+				BD65EC0DD61B6848F0AA5204,
+			);
+			name = Views;
+			sourceTree = "<group>";
+		};
+		B847FA23B8A0BE770F11D00D /* ZeroTypeKeyboard */ = {
+			isa = PBXGroup;
+			children = (
+				C877F5637DB5B2153FF4187A,
+				428B13DDEB3C9D7B0565B4F7,
+				909A10956AE36256CD3B44A6 /* Info.plist */,
+				251CA8C05ED1BE1BA129525E /* ZeroTypeKeyboard.entitlements */,
+			);
+			name = ZeroTypeKeyboard;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6B0E5766A337466B9A88A15E /* ZeroTypeiOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 059ACA2B7BFE6280D77895D1 /* Build configuration list for PBXNativeTarget "ZeroTypeiOS" */;
+			buildPhases = (
+				D06637A4C93CD3ADE66962FA /* Sources */,
+				5B4CE2BD6010F41117CC8E02 /* Frameworks */,
+				BBD554D398A6AA7042E80C8A /* Resources */,
+				9F82CC8611C7A194F5369049 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				62F691C191871176155EDA06 /* PBXTargetDependency */,
+			);
+			name = ZeroTypeiOS;
+			packageProductDependencies = (
+				BEA7249ACBE3F3594A614468 /* ZeroTypeCore */,
+			);
+			productName = ZeroTypeiOS;
+			productReference = 23BC123AE85B101A289B1604 /* ZeroTypeiOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		198D5B5D4D9019AFA4ADA186 /* ZeroTypeKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 692547A11F73CE9F244BFD21 /* Build configuration list for PBXNativeTarget "ZeroTypeKeyboard" */;
+			buildPhases = (
+				E02F583727D6565692C039D1 /* Sources */,
+				4E7912E5251F0E6B31DC0C43 /* Frameworks */,
+				F7A484E89F64AB95824BD455 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZeroTypeKeyboard;
+			packageProductDependencies = (
+				724B13D3DCDA0D5650701806 /* ZeroTypeCore */,
+			);
+			productName = ZeroTypeKeyboard;
+			productReference = BDB4EF33E452A19941980980 /* ZeroTypeKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E11DF0A9E222F9D96FD6F5E8 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					6B0E5766A337466B9A88A15E = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					198D5B5D4D9019AFA4ADA186 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = AC6FB9B981204E9553F125CD /* Build configuration list for PBXProject "ZeroTypeiOS" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ko;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				ko,
+				Base,
+			);
+			mainGroup = 0D26E4AFA872D7795239EECC;
+			packageReferences = (
+				B33C0C0288C5DABB9FB2D0B2 /* XCLocalSwiftPackageReference ".." */,
+			);
+			productRefGroup = 276146862ECEE624CE1D4E5C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6B0E5766A337466B9A88A15E /* ZeroTypeiOS */,
+				198D5B5D4D9019AFA4ADA186 /* ZeroTypeKeyboard */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		BBD554D398A6AA7042E80C8A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7A484E89F64AB95824BD455 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D06637A4C93CD3ADE66962FA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BDE42B6B4CBA9788830093CF,
+				C17AAEA8A057B814BF90FCB0,
+				84C39A001DF58622BE6B1AE5,
+				CE40A27BE9F129986726BE7E,
+				2E87E7906D3808A5455AF325,
+				12C587B6EF80F39FE715FFE3,
+				28DD07072473EE93610E2988,
+				2061652C7D3D5C921364C125,
+				7F4B7380FABDB3C2DD2798DB,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E02F583727D6565692C039D1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				421428F8CCD6B46B8A8CF449,
+				5BDEADF29119FE7B8AD1FBA6,
+				8D09A402E2DF1A60C263081D,
+				73D3C73487A29394DA8BDD82,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		62F691C191871176155EDA06 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 198D5B5D4D9019AFA4ADA186 /* ZeroTypeKeyboard */;
+			targetProxy = B5E0216E1675787DD91E2248 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		B413AD9869F2E60599ADD549 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 03AB139BD7720464DD8482AC /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		ECE736A8544F2A1A05D9B5C8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 03AB139BD7720464DD8482AC /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		C3EC6B3411727D1312FF819C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 03AB139BD7720464DD8482AC /* Config.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ZeroTypeiOS/ZeroTypeiOS.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZeroTypeiOS/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).ios";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		6BB9A6DB72BBFFE796832D06 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 03AB139BD7720464DD8482AC /* Config.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ZeroTypeiOS/ZeroTypeiOS.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZeroTypeiOS/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).ios";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C511340B3188AC780610605C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 03AB139BD7720464DD8482AC /* Config.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ZeroTypeKeyboard/ZeroTypeKeyboard.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZeroTypeKeyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).ios.keyboard";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B28A707FD7CFE019722E0ABB /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 03AB139BD7720464DD8482AC /* Config.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ZeroTypeKeyboard/ZeroTypeKeyboard.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZeroTypeKeyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).ios.keyboard";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AC6FB9B981204E9553F125CD /* Build configuration list for PBXProject "ZeroTypeiOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B413AD9869F2E60599ADD549 /* Debug */,
+				ECE736A8544F2A1A05D9B5C8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		059ACA2B7BFE6280D77895D1 /* Build configuration list for PBXNativeTarget "ZeroTypeiOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C3EC6B3411727D1312FF819C /* Debug */,
+				6BB9A6DB72BBFFE796832D06 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		692547A11F73CE9F244BFD21 /* Build configuration list for PBXNativeTarget "ZeroTypeKeyboard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C511340B3188AC780610605C /* Debug */,
+				B28A707FD7CFE019722E0ABB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B33C0C0288C5DABB9FB2D0B2 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		BEA7249ACBE3F3594A614468 /* ZeroTypeCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B33C0C0288C5DABB9FB2D0B2 /* XCLocalSwiftPackageReference ".." */;
+			productName = ZeroTypeCore;
+		};
+		724B13D3DCDA0D5650701806 /* ZeroTypeCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B33C0C0288C5DABB9FB2D0B2 /* XCLocalSwiftPackageReference ".." */;
+			productName = ZeroTypeCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = E11DF0A9E222F9D96FD6F5E8 /* Project object */;
+}

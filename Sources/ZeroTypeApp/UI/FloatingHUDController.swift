@@ -34,24 +34,28 @@ final class FloatingHUDController {
         state.pushLevel(level, elapsed: elapsed)
     }
 
-    func showProcessing(_ phase: DictationPhase) {
+    func showProcessing(_ phase: DictationPhase, labelOverride: String? = nil) {
         hideTask?.cancel()
         state.isWarning = false
+        state.processingLabelOverride = labelOverride
+        state.successSubtitle = nil
         state.phase = phase
         presentPanel()
     }
 
-    func showSuccess(_ message: String, isWarning: Bool = false) {
+    func showSuccess(_ message: String, subtitle: String? = nil, isWarning: Bool = false) {
         hideTask?.cancel()
         state.isWarning = isWarning
+        state.successSubtitle = subtitle
         state.phase = .success(message)
         presentPanel()
-        scheduleHide(after: isWarning ? 2.8 : 1.6)
+        scheduleHide(after: isWarning ? 2.8 : 1.9)
     }
 
     func showError(_ message: String) {
         hideTask?.cancel()
         state.isWarning = false
+        state.successSubtitle = nil
         state.phase = .error(message)
         presentPanel()
         scheduleHide(after: 3.2)

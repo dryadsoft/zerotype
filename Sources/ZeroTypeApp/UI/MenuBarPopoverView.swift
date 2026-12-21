@@ -6,11 +6,13 @@ struct MenuBarPopoverView: View {
     @ObservedObject var controller: AppController
     @State private var copiedEntryID: UUID?
     @State private var copiedLatest = false
+    @State private var showLatestRaw = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerSection
             controlButton
+            stylePickerRow
 
             if !controller.hasAnyUsableAPIKey {
                 missingKeyBanner
@@ -35,9 +37,10 @@ struct MenuBarPopoverView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("ZeroType")
                     .font(.system(size: 15, weight: .bold))
-                Text(controller.phase.statusLabel)
+                Text("\(controller.phase.statusLabel) · \(controller.activeInputDeviceName)")
                     .font(.caption)
                     .foregroundStyle(statusColor)
+                    .lineLimit(1)
             }
 
             Spacer()
@@ -75,6 +78,31 @@ struct MenuBarPopoverView: View {
         .disabled(controller.phase.isProcessing)
     }
 
+    private var stylePickerRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                ForEach(CleanupStyle.allCases) { style in
+                    let isSelected = controller.settings.cleanupStyle == style
+                    Button {
+                        controller.setCleanupStyle(style)
+                    } label: {
+                        Text(style.shortName)
+                            .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                            .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.8))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(
+                                isSelected ? Color.accentColor : Color.secondary.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 7)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(style.description)
+                }
+            }
+        }
+    }
+
     private var missingKeyBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "key.fill")
@@ -93,12 +121,31 @@ struct MenuBarPopoverView: View {
     }
 
     private func latestResultCard(_ entry: DictationEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        let hasDifferentRaw: Bool = {
+            guard let raw = entry.rawTranscript?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { return false }
+            return raw != entry.polishedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
                 Text("최근 결과")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                if entry.mode == .edit {
+                    modeBadge("편집", color: .purple)
+                } else if let style = entry.cleanupStyle {
+                    modeBadge(style.shortName, color: .accentColor)
+                }
                 Spacer()
+                if hasDifferentRaw {
+                    Button(showLatestRaw ? "정제 보기" : "원문 비교") {
+                        showLatestRaw.toggle()
+                    }
+                    .font(.caption2)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                }
                 Button {
                     controller.copyEntry(entry)
                     copiedLatest = true
@@ -117,6 +164,20 @@ struct MenuBarPopoverView: View {
                 .font(.system(size: 12.5))
                 .lineLimit(4)
                 .textSelection(.enabled)
+
+            Text("\(timeString(entry.createdAt)) · \(entry.aiDisplayLabel)")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            if showLatestRaw, let raw = entry.rawTranscript {
+                Divider()
+                Text("원문: \(raw)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,9 +185,11 @@ struct MenuBarPopoverView: View {
     }
 
     private var historySection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let historyHeight = min(220, max(58, CGFloat(controller.history.count) * 58))
+
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("히스토리")
+                Text(controller.history.isEmpty ? "히스토리" : "히스토리 (\(controller.history.count))")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -147,8 +210,8 @@ struct MenuBarPopoverView: View {
                     .padding(.vertical, 8)
             } else {
                 ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(controller.history.prefix(8)) { entry in
+                    VStack(spacing: 5) {
+                        ForEach(controller.history) { entry in
                             Button {
                                 controller.copyEntry(entry)
                                 copiedEntryID = entry.id
@@ -167,16 +230,14 @@ struct MenuBarPopoverView: View {
                                             .lineLimit(2)
                                             .multilineTextAlignment(.leading)
                                         HStack(spacing: 4) {
-                                            Text("\(timeString(entry.createdAt)) · \(entry.provider.displayName)")
+                                            Text("\(timeString(entry.createdAt)) · \(entry.aiDisplayLabel)")
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
+                                                .lineLimit(1)
                                             if entry.mode == .edit {
-                                                Text("편집")
-                                                    .font(.system(size: 9, weight: .semibold))
-                                                    .foregroundStyle(.purple)
-                                                    .padding(.horizontal, 5)
-                                                    .padding(.vertical, 1)
-                                                    .background(Color.purple.opacity(0.14), in: Capsule())
+                                                modeBadge("편집", color: .purple)
+                                            } else if let style = entry.cleanupStyle {
+                                                modeBadge(style.shortName, color: .accentColor)
                                             }
                                         }
                                     }
@@ -192,8 +253,9 @@ struct MenuBarPopoverView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 190)
+                .frame(height: historyHeight)
             }
         }
     }
@@ -225,6 +287,15 @@ struct MenuBarPopoverView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(Color.secondary.opacity(0.14), in: Capsule())
+    }
+
+    private func modeBadge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private var isRecording: Bool {

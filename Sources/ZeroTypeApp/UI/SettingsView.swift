@@ -4,11 +4,16 @@ import ZeroTypeCore
 struct SettingsView: View {
     @ObservedObject var controller: AppController
     @ObservedObject var permissions: PermissionManager
+    @ObservedObject var audioDeviceManager: AudioInputDeviceManager
 
     @State private var selectedTab: SettingsTab = .general
+    @State private var editingProvider: AIProvider = .gemini
     @State private var apiKeyInput: String = ""
     @State private var keySaveFeedback: String?
     @State private var testStatus: ConnectionTestStatus = .idle
+    @State private var availableModels: [String] = []
+    @State private var isLoadingModels = false
+    @State private var modelsError: String?
 
     enum SettingsTab: Hashable {
         case general
@@ -44,13 +49,46 @@ struct SettingsView: View {
         }
         .frame(width: 560, height: 500)
         .onAppear {
-            loadAPIKeyInput(for: controller.settings.provider)
+            editingProvider = controller.settings.provider
+            loadAPIKeyInput(for: editingProvider)
             permissions.refresh()
+            audioDeviceManager.refreshDevices()
         }
-        .onChange(of: controller.settings.provider) { _, newProvider in
+        .onDisappear {
+            controller.stopMicTest()
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab != .general {
+                controller.stopMicTest()
+            }
+        }
+        .onChange(of: controller.settings.selectedInputDeviceUID) { _, _ in
+            if controller.isMicTesting {
+                controller.stopMicTest()
+            }
+            controller.keepSettingsWindowInFront()
+        }
+        .onChange(of: controller.settings.hotkey) { _, _ in
+            controller.keepSettingsWindowInFront()
+        }
+        .onChange(of: controller.settings.triggerMode) { _, _ in
+            controller.keepSettingsWindowInFront()
+        }
+        .onChange(of: controller.settings.languageHint) { _, _ in
+            controller.keepSettingsWindowInFront()
+        }
+        .onChange(of: controller.settings.cleanupStyle) { _, _ in
+            controller.keepSettingsWindowInFront()
+        }
+        .onChange(of: controller.settings.provider) { _, _ in
+            controller.keepSettingsWindowInFront()
+        }
+        .onChange(of: editingProvider) { _, newProvider in
             loadAPIKeyInput(for: newProvider)
             testStatus = .idle
             keySaveFeedback = nil
+            availableModels = []
+            modelsError = nil
         }
     }
 
@@ -72,6 +110,47 @@ struct SettingsView: View {
                 Text(controller.settings.triggerMode.shortDescription + " 녹음 중 Esc를 누르면 취소됩니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("마이크 입력") {
+                let defaultName = audioDeviceManager.systemDefaultDevice?.name ?? "감지 안 됨"
+                Picker("입력 마이크", selection: $controller.settings.selectedInputDeviceUID) {
+                    Text("시스템 기본값 (\(defaultName))").tag(String?.none)
+                    ForEach(audioDeviceManager.devices) { device in
+                        Text(device.displayLabel).tag(Optional(device.id))
+                    }
+                }
+
+                if audioDeviceManager.currentInputDevice(preferredUID: controller.settings.selectedInputDeviceUID)?.isBluetooth == true {
+                    Label(
+                        "블루투스 헤드셋 마이크는 macOS HFP 전환 시 무음·끊김이 발생할 수 있습니다. 'MacBook Pro 마이크' 선택을 권장합니다.",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                }
+
+                HStack(spacing: 10) {
+                    Button("목록 새로고침") {
+                        audioDeviceManager.refreshDevices()
+                    }
+                    Button(controller.isMicTesting ? "테스트 중지" : "마이크 테스트") {
+                        controller.toggleMicTest()
+                    }
+                    if controller.isMicTesting {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.secondary.opacity(0.18))
+                                Capsule()
+                                    .fill(controller.micTestLevel > 0.12 ? Color.green : Color.orange)
+                                    .frame(width: max(4, geo.size.width * CGFloat(controller.micTestLevel)))
+                                    .animation(.easeOut(duration: 0.06), value: controller.micTestLevel)
+                            }
+                        }
+                        .frame(height: 8)
+                    }
+                }
             }
 
             Section("언어 및 입력") {
@@ -98,23 +177,15 @@ struct SettingsView: View {
 
     private var engineTab: some View {
         Form {
-            Section("AI 제공자") {
-                Picker("제공자", selection: $controller.settings.provider) {
+            Section("기본 사용 AI & 자동 폴백 (전체 공통)") {
+                Picker("1순위 (기본 사용)", selection: $controller.settings.provider) {
                     ForEach(AIProvider.allCases) { provider in
-                        Text(provider.displayName).tag(provider)
+                        let status = controller.hasAPIKey(for: provider) ? "키 설정됨" : "키 미설정"
+                        Text("\(provider.displayName) (\(status))").tag(provider)
                     }
                 }
-                .pickerStyle(.segmented)
 
-                Text(controller.settings.provider.tagline)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle("AI 문장 다듬기 (추임새 제거·말 정정·자동 목록화)", isOn: $controller.settings.enableAICleanup)
-            }
-
-            Section("자동 폴백 (Failover)") {
-                Toggle("오류·한도 초과 시 다른 제공자로 자동 전환", isOn: $controller.settings.enableProviderFailover)
+                Toggle("오류·한도 초과 시 다음 AI로 자동 전환 (Failover)", isOn: $controller.settings.enableProviderFailover)
 
                 if controller.settings.enableProviderFailover {
                     let order = [controller.settings.provider] + controller.settings.resolvedFallbackOrder()
@@ -125,34 +196,57 @@ struct SettingsView: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
+                            let hasKey = controller.hasAPIKey(for: item)
                             HStack(spacing: 4) {
                                 Circle()
-                                    .fill(controller.hasAPIKey(for: item) ? Color.green : Color.secondary.opacity(0.4))
+                                    .fill(hasKey ? Color.green : Color.secondary.opacity(0.4))
                                     .frame(width: 6, height: 6)
-                                Text("\(index + 1). \(item.displayName)")
-                                    .font(.caption.weight(index == 0 ? .semibold : .regular))
-                                    .foregroundStyle(controller.hasAPIKey(for: item) ? .primary : .secondary)
+                                Text("\(index + 1)순위 \(item.displayName)")
+                                    .font(.caption.weight(index == 0 ? .bold : .regular))
+                                    .foregroundStyle(hasKey ? .primary : .secondary)
                             }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.secondary.opacity(0.1), in: Capsule())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                index == 0 ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.1),
+                                in: Capsule()
+                            )
                         }
                         Spacer()
-                        Button("순서 바꾸기") {
+                        Button("2·3순위 바꾸기") {
                             controller.settings.swapFallbackOrder()
                         }
                         .font(.caption)
                     }
-
-                    Text("2개 이상의 제공자 API 키를 저장하면 일시적 오류(429/5xx)나 네트워크 문제 시 자동으로 다음 제공자로 전환됩니다.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
+
+                Text("항상 위 '1순위' AI부터 시도하며, 키가 없는 제공자는 건너뜁니다. 오류(401/403/404/429/5xx)·네트워크 문제 시 다음 순위로 자동 전환됩니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("AI 문장 다듬기 / 정제 (Typeless · Handy 스타일)", isOn: Binding(
+                    get: { controller.settings.isCleanupActive },
+                    set: { enabled in
+                        controller.setCleanupStyle(enabled ? (controller.settings.cleanupStyle == .raw ? .polish : controller.settings.cleanupStyle) : .raw)
+                    }
+                ))
             }
 
-            Section("API 키 (\(controller.settings.provider.displayName))") {
+            Section("제공자별 API 키 & 모델 설정") {
+                Picker("설정할 제공자", selection: $editingProvider) {
+                    ForEach(AIProvider.allCases) { provider in
+                        let badge = controller.hasAPIKey(for: provider) ? " ✓" : ""
+                        Text("\(provider.displayName)\(badge)").tag(provider)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text("여기서 탭을 바꿔도 위 '1순위 (기본 사용)' AI는 바뀌지 않습니다. · \(editingProvider.tagline)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 HStack(spacing: 8) {
-                    SecureField("\(controller.settings.provider.displayName) API 키 입력", text: $apiKeyInput)
+                    SecureField("\(editingProvider.displayName) API 키 입력", text: $apiKeyInput)
                         .textFieldStyle(.roundedBorder)
                     Button("저장") {
                         saveCurrentAPIKey()
@@ -160,9 +254,9 @@ struct SettingsView: View {
                     .buttonStyle(.borderedProminent)
                 }
 
-                if controller.isUsingEnvFallback(for: controller.settings.provider) {
+                if controller.isUsingEnvFallback(for: editingProvider) {
                     Label(
-                        "환경변수 \(controller.settings.provider.envVarName)에서 키를 불러와 사용 중입니다.",
+                        "환경변수 \(editingProvider.envVarName)에서 키를 불러와 사용 중입니다.",
                         systemImage: "info.circle"
                     )
                     .font(.caption)
@@ -171,41 +265,75 @@ struct SettingsView: View {
                     Text(keySaveFeedback)
                         .font(.caption)
                         .foregroundStyle(.green)
-                } else if !controller.hasAPIKey(for: controller.settings.provider) {
-                    Text("키가 설정되지 않았습니다. 환경변수 \(controller.settings.provider.envVarName) 또는 위 입력란에 저장하세요.")
+                } else if !controller.hasAPIKey(for: editingProvider) {
+                    Text("키가 설정되지 않았습니다. 환경변수 \(editingProvider.envVarName) 또는 위 입력란에 저장하세요.")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
 
                 HStack {
-                    if let url = URL(string: controller.settings.provider.apiKeyURLString) {
-                        Link("API 키 발급 페이지 열기 ↗", destination: url)
+                    if let url = URL(string: editingProvider.apiKeyURLString) {
+                        Link("\(editingProvider.displayName) API 키 발급 ↗", destination: url)
                             .font(.caption)
                     }
                     Spacer()
-                    Text("저장 위치: ~/Library/Application Support/ZeroType/secrets.json (0600)")
+                    Text("~/Library/Application Support/ZeroType/secrets.json (0600)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-            }
 
-            Section("모델 설정") {
-                switch controller.settings.provider {
+                Divider()
+
+                switch editingProvider {
                 case .gemini:
                     TextField("Gemini 모델", text: $controller.settings.geminiModel)
                 case .openai:
                     TextField("음성 인식(STT) 모델", text: $controller.settings.openAISTTModel)
                     TextField("AI 다듬기 모델", text: $controller.settings.openAICleanupModel)
-                        .disabled(!controller.settings.enableAICleanup)
+                        .disabled(!controller.settings.isCleanupActive)
                 case .groq:
                     TextField("음성 인식(STT) 모델", text: $controller.settings.groqSTTModel)
                     TextField("AI 다듬기 모델", text: $controller.settings.groqCleanupModel)
-                        .disabled(!controller.settings.enableAICleanup)
+                        .disabled(!controller.settings.isCleanupActive)
+                }
+
+                HStack(spacing: 8) {
+                    Button(isLoadingModels ? "조회 중..." : "사용 가능한 모델 조회") {
+                        fetchAvailableModels()
+                    }
+                    .disabled(isLoadingModels)
+                    if let modelsError {
+                        Text(modelsError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                    }
+                }
+                if !availableModels.isEmpty {
+                    let currentModel = currentEditableModel(for: editingProvider)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(availableModels.prefix(6), id: \.self) { model in
+                                let isSelected = currentModel == model
+                                Button(model) {
+                                    applySelectedModel(model, for: editingProvider)
+                                }
+                                .font(.caption2.monospaced())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    isSelected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
 
                 HStack {
                     Button("기본값 복원") {
-                        controller.settings.resetModelsToDefaults(for: controller.settings.provider)
+                        controller.settings.resetModelsToDefaults(for: editingProvider)
                     }
                     Spacer()
                     Button(action: runConnectionTest) {
@@ -214,7 +342,7 @@ struct SettingsView: View {
                                 .controlSize(.small)
                                 .padding(.horizontal, 8)
                         } else {
-                            Text("연결 테스트")
+                            Text("\(editingProvider.displayName) 연결 테스트")
                         }
                     }
                     .disabled(testStatus == .testing)
@@ -240,6 +368,21 @@ struct SettingsView: View {
 
     private var promptTab: some View {
         Form {
+            Section("후처리 스타일 (Typeless / Handy 모드)") {
+                Picker("정제 스타일", selection: Binding(
+                    get: { controller.settings.cleanupStyle },
+                    set: { controller.setCleanupStyle($0) }
+                )) {
+                    ForEach(CleanupStyle.allCases) { style in
+                        Label(style.displayName, systemImage: style.iconName).tag(style)
+                    }
+                }
+
+                Text(controller.settings.cleanupStyle.description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("개인 사전 (고유명사·전문용어)") {
                 Text("쉼표(,) 또는 줄바꿈으로 구분해서 적어두면 음성 인식과 다듬기 정확도가 높아집니다.")
                     .font(.caption)
@@ -378,7 +521,7 @@ struct SettingsView: View {
     }
 
     private func saveCurrentAPIKey() {
-        let provider = controller.settings.provider
+        let provider = editingProvider
         do {
             try controller.saveAPIKey(apiKeyInput, for: provider)
             let trimmed = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -390,17 +533,49 @@ struct SettingsView: View {
     }
 
     private func runConnectionTest() {
-        let provider = controller.settings.provider
+        let provider = editingProvider
         let candidateKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         testStatus = .testing
         Task {
             do {
                 let effectiveKey = candidateKey.isEmpty ? controller.effectiveAPIKey(for: provider) : candidateKey
-                try await controller.testConnection(using: effectiveKey)
+                try await controller.testConnection(for: provider, using: effectiveKey)
                 testStatus = .success("\(provider.displayName) 연결에 성공했습니다!")
             } catch {
                 testStatus = .failure(error.localizedDescription)
             }
+        }
+    }
+
+    private func fetchAvailableModels() {
+        let provider = editingProvider
+        let candidateKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveKey = candidateKey.isEmpty ? controller.effectiveAPIKey(for: provider) : candidateKey
+        isLoadingModels = true
+        modelsError = nil
+        Task {
+            defer { isLoadingModels = false }
+            do {
+                availableModels = try await controller.fetchAvailableModels(for: provider, using: effectiveKey)
+            } catch {
+                modelsError = error.localizedDescription
+            }
+        }
+    }
+
+    private func currentEditableModel(for provider: AIProvider) -> String {
+        switch provider {
+        case .gemini: return controller.settings.geminiModel
+        case .openai: return controller.settings.openAICleanupModel
+        case .groq: return controller.settings.groqCleanupModel
+        }
+    }
+
+    private func applySelectedModel(_ model: String, for provider: AIProvider) {
+        switch provider {
+        case .gemini: controller.settings.geminiModel = model
+        case .openai: controller.settings.openAICleanupModel = model
+        case .groq: controller.settings.groqCleanupModel = model
         }
     }
 }

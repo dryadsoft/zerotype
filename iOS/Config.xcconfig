@@ -1,0 +1,9 @@
+// Personal signing configuration for ZeroType iOS & Keyboard Extension.
+// Update DEVELOPMENT_TEAM (or select your Apple ID team in Xcode Signing & Capabilities).
+// If using a personal/free Apple ID, change BUNDLE_ID_PREFIX & APP_GROUP_ID to something unique.
+
+DEVELOPMENT_TEAM =
+BUNDLE_ID_PREFIX = com.zerotype
+APP_GROUP_ID = group.com.zerotype.shared
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1

@@ -15,11 +15,71 @@ final class CleanupPromptBuilderTests: XCTestCase {
             customInstructions: "간결한 존댓말로 작성해줘."
         )
 
-        XCTAssertTrue(prompt.contains("Remove filler words"))
+        XCTAssertTrue(prompt.contains("Typeless Polish"))
+        XCTAssertTrue(prompt.contains("sentence-initial fillers"))
         XCTAssertTrue(prompt.contains("self-corrections"))
+        XCTAssertTrue(prompt.contains("Examples:"))
         XCTAssertTrue(prompt.contains("Primary language: Korean"))
         XCTAssertTrue(prompt.contains("ZeroType, Supabase"))
         XCTAssertTrue(prompt.contains("간결한 존댓말로 작성해줘."))
+    }
+
+    func testBuildCleanupSystemPromptSupportsAllPresets() {
+        let summarize = CleanupPromptBuilder.buildCleanupSystemPrompt(
+            style: .summarize,
+            languageHint: .auto,
+            personalDictionary: "",
+            customInstructions: ""
+        )
+        XCTAssertTrue(summarize.contains("Key Summary"))
+        XCTAssertTrue(summarize.contains("bullet list"))
+
+        let aiPrompt = CleanupPromptBuilder.buildCleanupSystemPrompt(
+            style: .aiPrompt,
+            languageHint: .auto,
+            personalDictionary: "",
+            customInstructions: ""
+        )
+        XCTAssertTrue(aiPrompt.contains("AI Prompt Structure"))
+        XCTAssertTrue(aiPrompt.contains("constraints"))
+
+        let formal = CleanupPromptBuilder.buildCleanupSystemPrompt(
+            style: .formal,
+            languageHint: .korean,
+            personalDictionary: "",
+            customInstructions: ""
+        )
+        XCTAssertTrue(formal.contains("Polite / Business Tone"))
+        XCTAssertTrue(formal.contains("존댓말"))
+
+        let minimal = CleanupPromptBuilder.buildCleanupSystemPrompt(
+            style: .minimal,
+            languageHint: .auto,
+            personalDictionary: "",
+            customInstructions: ""
+        )
+        XCTAssertTrue(minimal.contains("Handy-style"))
+        XCTAssertTrue(minimal.contains("SPOKEN COMMANDS"))
+        XCTAssertTrue(minimal.contains("Never summarize"))
+
+        let geminiSummary = CleanupPromptBuilder.buildGeminiAudioPrompt(
+            enableCleanup: true,
+            style: .summarize,
+            languageHint: .auto,
+            personalDictionary: "",
+            customInstructions: ""
+        )
+        XCTAssertTrue(geminiSummary.systemPrompt.contains("Key Summary"))
+        XCTAssertTrue(geminiSummary.userPrompt.contains("summarize"))
+
+        let geminiRaw = CleanupPromptBuilder.buildGeminiAudioPrompt(
+            enableCleanup: true,
+            style: .raw,
+            languageHint: .auto,
+            personalDictionary: "",
+            customInstructions: ""
+        )
+        XCTAssertTrue(geminiRaw.systemPrompt.contains("Do NOT paraphrase"))
     }
 
     func testBuildGeminiAudioPromptDiffersBetweenCleanupAndRaw() {
@@ -29,7 +89,7 @@ final class CleanupPromptBuilderTests: XCTestCase {
             personalDictionary: "ZeroType",
             customInstructions: "불릿으로 정리"
         )
-        XCTAssertTrue(cleanup.systemPrompt.contains("removing filler words"))
+        XCTAssertTrue(cleanup.systemPrompt.contains("STRICTLY remove ALL filler words"))
         XCTAssertTrue(cleanup.systemPrompt.contains("ZeroType"))
         XCTAssertTrue(cleanup.systemPrompt.contains("불릿으로 정리"))
 

@@ -8,12 +8,16 @@ final class FloatingHUDState: ObservableObject {
     @Published var elapsedSeconds: TimeInterval = 0
     @Published var isWarning: Bool = false
     @Published var isEditMode: Bool = false
+    @Published var processingLabelOverride: String?
+    @Published var successSubtitle: String?
 
     func resetLevels() {
         levels = Array(repeating: 0.08, count: 14)
         elapsedSeconds = 0
         isWarning = false
         isEditMode = false
+        processingLabelOverride = nil
+        successSubtitle = nil
     }
 
     func pushLevel(_ value: Float, elapsed: TimeInterval) {
@@ -95,7 +99,7 @@ struct FloatingHUDView: View {
         case .transcribing, .cleaning, .editing, .switchingProvider:
             ProgressView()
                 .controlSize(.small)
-            Text(state.phase.statusLabel)
+            Text(state.processingLabelOverride ?? state.phase.statusLabel)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.primary)
 
@@ -103,10 +107,18 @@ struct FloatingHUDView: View {
             Image(systemName: state.isWarning ? "doc.on.clipboard.fill" : "checkmark.circle.fill")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(state.isWarning ? Color.orange : Color.green)
-            Text(truncated(preview, limit: 48))
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(truncated(preview, limit: 48))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if let subtitle = state.successSubtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
 
         case .error(let message):
             Image(systemName: "exclamationmark.triangle.fill")

@@ -17,8 +17,14 @@ final class PermissionManager: ObservableObject {
     }
 
     func refresh() {
-        microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-        accessibilityGranted = AXIsProcessTrusted()
+        let newMic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if microphoneStatus != newMic {
+            microphoneStatus = newMic
+        }
+        let newAX = AXIsProcessTrusted()
+        if accessibilityGranted != newAX {
+            accessibilityGranted = newAX
+        }
     }
 
     func requestMicrophoneAccess() async -> Bool {

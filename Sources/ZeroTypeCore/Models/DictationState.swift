@@ -40,11 +40,18 @@ public struct DictationResult: Sendable, Equatable {
     public let rawTranscript: String?
     public let polishedText: String
     public let provider: AIProvider
+    public let modelName: String?
 
-    public init(rawTranscript: String?, polishedText: String, provider: AIProvider) {
+    public init(
+        rawTranscript: String?,
+        polishedText: String,
+        provider: AIProvider,
+        modelName: String? = nil
+    ) {
         self.rawTranscript = rawTranscript
         self.polishedText = polishedText
         self.provider = provider
+        self.modelName = modelName
     }
 }
 
@@ -62,7 +69,7 @@ public enum DictationError: LocalizedError, Sendable, Equatable {
         case .missingAPIKey, .networkError, .invalidResponse:
             return true
         case .httpError(let statusCode, _):
-            return statusCode == 401 || statusCode == 403 || statusCode == 408 || statusCode == 429 || (500...599).contains(statusCode)
+            return statusCode == 401 || statusCode == 403 || statusCode == 404 || statusCode == 408 || statusCode == 429 || (500...599).contains(statusCode)
         case .recordingTooShort, .emptySpeech, .allProvidersFailed:
             return false
         }

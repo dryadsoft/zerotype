@@ -138,6 +138,7 @@ final class ProviderClientTests: XCTestCase {
         XCTAssertEqual(counter.count, 2)
         XCTAssertEqual(result.rawTranscript, "음 내일 3시 아니 4시에 만나자")
         XCTAssertEqual(result.polishedText, "내일 4시에 만나자.")
+        XCTAssertEqual(result.modelName, "gpt-4o-mini")
     }
 
     func testGroqRawModeSkipsCleanupAndIncludesResponseFormat() async throws {
@@ -157,6 +158,7 @@ final class ProviderClientTests: XCTestCase {
         let result = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "groq-key", onStage: { _ in })
         XCTAssertEqual(result.provider, .groq)
         XCTAssertEqual(result.polishedText, "raw groq text")
+        XCTAssertEqual(result.modelName, "whisper-large-v3-turbo")
     }
 
     func testEmptySpeechAndHTTPErrorHandling() async throws {
@@ -289,7 +291,7 @@ final class ProviderClientTests: XCTestCase {
             } else if request.url?.path.hasSuffix("/chat/completions") == true {
                 let body = TestHTTPHelpers.readBody(from: request)
                 let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
-                XCTAssertEqual(json?["model"] as? String, "llama-3.3-70b-versatile")
+                XCTAssertEqual(json?["model"] as? String, "openai/gpt-oss-120b")
                 let messages = json?["messages"] as? [[String: Any]]
                 let userContent = messages?.last?["content"] as? String ?? ""
                 XCTAssertTrue(userContent.contains("<selected_text>\n긴 문서 내용입니다.\n</selected_text>"))
@@ -319,7 +321,56 @@ final class ProviderClientTests: XCTestCase {
         XCTAssertTrue(decoded.enableProviderFailover)
         XCTAssertEqual(decoded.resolvedFallbackOrder(), [.groq, .gemini])
         XCTAssertTrue(decoded.enableAICleanup)
+        XCTAssertEqual(decoded.cleanupStyle, .polish)
         XCTAssertTrue(decoded.autoPaste)
+
+        let legacyDisabledJSON = #"{"provider":"openai","enableAICleanup":false}"#
+        let disabled = try JSONDecoder().decode(AppSettings.self, from: Data(legacyDisabledJSON.utf8))
+        XCTAssertFalse(disabled.enableAICleanup)
+        XCTAssertEqual(disabled.cleanupStyle, .raw)
+        XCTAssertFalse(disabled.isCleanupActive)
+    }
+
+    func testCleanupStyleRawSkipsChatCompletionAndSummarizeUsesSummaryPrompt() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let rawSettings = AppSettings(provider: .openai, enableAICleanup: true, cleanupStyle: .raw)
+
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/chat/completions") == true {
+                XCTFail("Should skip chat completions when cleanupStyle == .raw")
+            }
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"raw only text"}"#.utf8))
+        }
+
+        let rawResult = try await service.processAudio(
+            wavData: Data("WAV".utf8),
+            settings: rawSettings,
+            apiKey: "oai-key",
+            onStage: { _ in }
+        )
+        XCTAssertEqual(rawResult.polishedText, "raw only text")
+
+        let summarySettings = AppSettings(provider: .openai, enableAICleanup: true, cleanupStyle: .summarize)
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"어 이거 두 개만 확인하고 빌드는 하지 마"}"#.utf8))
+            }
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            let messages = json?["messages"] as? [[String: Any]]
+            let systemContent = messages?.first?["content"] as? String ?? ""
+            XCTAssertTrue(systemContent.contains("Key Summary"))
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"2개만 확인 (빌드 제외)"}}]}"#.utf8))
+        }
+
+        let summaryResult = try await service.processAudio(
+            wavData: Data("WAV".utf8),
+            settings: summarySettings,
+            apiKey: "oai-key",
+            onStage: { _ in }
+        )
+        XCTAssertEqual(summaryResult.polishedText, "2개만 확인 (빌드 제외)")
     }
 
     func testFailoverSwitchesToSecondaryProviderOnRateLimit() async throws {
@@ -499,6 +550,188 @@ final class ProviderClientTests: XCTestCase {
             if case .allProvidersFailed(let detail) = error {
                 XCTAssertTrue(detail.contains("Gemini"))
                 XCTAssertTrue(detail.contains("Groq"))
+            } else {
+                XCTFail("Unexpected error: \(error)")
+            }
+        }
+    }
+
+    func testGeminiAutoFallsBackToAvailableModelOn404() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .gemini, geminiModel: "gemini-2.5-flash")
+
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/gemini-2.5-flash:generateContent") == true {
+                return (
+                    TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 404),
+                    Data(#"{"error":{"message":"Model not found"}}"#.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path.hasSuffix("/models") == true {
+                let listJSON = """
+                {
+                  "models": [
+                    {"name":"models/gemini-2.0-flash","supportedGenerationMethods":["generateContent"]},
+                    {"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]},
+                    {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}
+                  ]
+                }
+                """
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(listJSON.utf8))
+            }
+            if request.url?.path.hasSuffix("/gemini-3.5-flash-lite:generateContent") == true {
+                let responseJSON = """
+                {"candidates":[{"content":{"parts":[{"text":"자동 전환 성공"}]}}]}
+                """
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(responseJSON.utf8))
+            }
+            XCTFail("Unexpected request: \(String(describing: request.httpMethod)) \(String(describing: request.url))")
+            throw URLError(.badURL)
+        }
+
+        let result = try await service.processAudio(
+            wavData: Data("WAV".utf8),
+            settings: settings,
+            apiKey: "gem-key",
+            onStage: { _ in }
+        )
+        XCTAssertEqual(result.provider, .gemini)
+        XCTAssertEqual(result.polishedText, "자동 전환 성공")
+        XCTAssertEqual(result.modelName, "gemini-3.5-flash-lite")
+    }
+
+    func testGeminiFiltersOutThoughtParts() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .gemini, geminiModel: "gemini-2.5-flash")
+
+        StubURLProtocol.setHandler { request in
+            let responseJSON = """
+            {"candidates":[{"content":{"parts":[{"text":"internal reasoning","thought":true},{"text":"깔끔한 결과"}]}}]}
+            """
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(responseJSON.utf8))
+        }
+
+        let result = try await service.processAudio(
+            wavData: Data("WAV".utf8),
+            settings: settings,
+            apiKey: "gem-key",
+            onStage: { _ in }
+        )
+        XCTAssertEqual(result.polishedText, "깔끔한 결과")
+    }
+
+    func testGeminiTestConnectionUsesGenerateContentAndSuggestsModelsOn404() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .gemini, geminiModel: "gemini-2.5-flash")
+
+        StubURLProtocol.setHandler { request in
+            if request.httpMethod == "POST", request.url?.path.hasSuffix("/gemini-2.5-flash:generateContent") == true {
+                return (
+                    TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 404),
+                    Data(#"{"error":{"message":"Model not found"}}"#.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path.hasSuffix("/models") == true {
+                let listJSON = """
+                {
+                  "models": [
+                    {"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]},
+                    {"name":"models/gemini-2.0-flash","supportedGenerationMethods":["generateContent"]}
+                  ]
+                }
+                """
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(listJSON.utf8))
+            }
+            XCTFail("Unexpected request: \(String(describing: request.httpMethod)) \(String(describing: request.url))")
+            throw URLError(.badURL)
+        }
+
+        do {
+            try await service.testConnection(settings: settings, apiKey: "gem-key")
+            XCTFail("Expected 404 error with suggested models")
+        } catch let error as DictationError {
+            if case .httpError(let code, let message) = error {
+                XCTAssertEqual(code, 404)
+                XCTAssertTrue(message.contains("gemini-3.5-flash-lite"))
+            } else {
+                XCTFail("Unexpected error: \(error)")
+            }
+        }
+    }
+
+    func testGroqAutoFallsBackToAvailableChatModelOn404() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(
+            provider: .groq,
+            enableAICleanup: true,
+            groqCleanupModel: "retired-llama-model"
+        )
+
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트 음성"}"#.utf8))
+            }
+            if request.httpMethod == "GET", request.url?.path.hasSuffix("/models") == true {
+                let modelsJSON = """
+                {"data":[{"id":"whisper-large-v3-turbo"},{"id":"openai/gpt-oss-120b"},{"id":"qwen/qwen3-32b"}]}
+                """
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(modelsJSON.utf8))
+            }
+            if request.url?.path.hasSuffix("/chat/completions") == true {
+                let body = TestHTTPHelpers.readBody(from: request)
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                let model = json?["model"] as? String
+                if model == "retired-llama-model" {
+                    return (
+                        TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 404),
+                        Data(#"{"error":{"message":"The model has been decommissioned"}}"#.utf8)
+                    )
+                }
+                XCTAssertEqual(model, "openai/gpt-oss-120b")
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"Groq 자동 전환 성공"}}]}"#.utf8))
+            }
+            XCTFail("Unexpected request: \(String(describing: request.httpMethod)) \(String(describing: request.url))")
+            throw URLError(.badURL)
+        }
+
+        let result = try await service.processAudio(
+            wavData: Data("WAV".utf8),
+            settings: settings,
+            apiKey: "groq-key",
+            onStage: { _ in }
+        )
+        XCTAssertEqual(result.provider, .groq)
+        XCTAssertEqual(result.modelName, "openai/gpt-oss-120b")
+        XCTAssertEqual(result.polishedText, "Groq 자동 전환 성공")
+    }
+
+    func testGroqTestConnectionFlagsRetiredCleanupModel() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(
+            provider: .groq,
+            enableAICleanup: true,
+            groqCleanupModel: "retired-llama-model"
+        )
+
+        StubURLProtocol.setHandler { request in
+            let modelsJSON = """
+            {"data":[{"id":"whisper-large-v3-turbo"},{"id":"openai/gpt-oss-120b"}]}
+            """
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(modelsJSON.utf8))
+        }
+
+        do {
+            try await service.testConnection(settings: settings, apiKey: "groq-key")
+            XCTFail("Expected 404 error suggesting active Groq chat model")
+        } catch let error as DictationError {
+            if case .httpError(let code, let message) = error {
+                XCTAssertEqual(code, 404)
+                XCTAssertTrue(message.contains("openai/gpt-oss-120b"))
             } else {
                 XCTFail("Unexpected error: \(error)")
             }

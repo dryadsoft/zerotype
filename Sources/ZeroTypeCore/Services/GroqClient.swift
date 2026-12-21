@@ -36,6 +36,14 @@ public final class GroqClient: DictationProviderClient, @unchecked Sendable {
     }
 
     public func testConnection(settings: AppSettings, apiKey: String) async throws {
-        try await pipeline.testConnection(apiKey: apiKey)
+        try await pipeline.testConnection(
+            cleanupModel: settings.effectiveGroqCleanupModel(),
+            enableCleanup: settings.isCleanupActive,
+            apiKey: apiKey
+        )
+    }
+
+    public func listAvailableModels(apiKey: String) async throws -> [String] {
+        try await pipeline.listChatModels(apiKey: apiKey)
     }
 }

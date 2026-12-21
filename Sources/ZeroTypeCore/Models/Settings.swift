@@ -19,7 +19,7 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .gemini: return "단일 호출로 음성 인식과 AI 다듬기를 한 번에 처리합니다 (한영 혼용 우수)."
         case .openai: return "gpt-4o-mini-transcribe로 받아쓰고 gpt-4o-mini로 자연스럽게 다듬습니다."
-        case .groq: return "whisper-large-v3-turbo와 Llama 3.3 기반의 초고속 처리 파이프라인입니다."
+        case .groq: return "whisper-large-v3-turbo와 초고속 LLM(gpt-oss-120b) 기반의 빠른 처리 파이프라인입니다."
         }
     }
 
@@ -41,7 +41,7 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var defaultSTTModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash"
+        case .gemini: return "gemini-3.5-flash-lite"
         case .openai: return "gpt-4o-mini-transcribe"
         case .groq: return "whisper-large-v3-turbo"
         }
@@ -49,9 +49,9 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var defaultCleanupModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash"
+        case .gemini: return "gemini-3.5-flash-lite"
         case .openai: return "gpt-4o-mini"
-        case .groq: return "llama-3.3-70b-versatile"
+        case .groq: return "openai/gpt-oss-120b"
         }
     }
 }
@@ -150,15 +150,83 @@ public enum LanguageHint: String, CaseIterable, Codable, Sendable, Identifiable 
     }
 }
 
+public enum CleanupStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case polish
+    case summarize
+    case aiPrompt
+    case formal
+    case minimal
+    case raw
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .polish: return "깔끔 정제 (Typeless)"
+        case .summarize: return "핵심 요약"
+        case .aiPrompt: return "AI 프롬프트"
+        case .formal: return "정중 / 비즈니스"
+        case .minimal: return "최소 교정 (Handy)"
+        case .raw: return "원문 그대로"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .polish: return "정제"
+        case .summarize: return "요약"
+        case .aiPrompt: return "프롬프트"
+        case .formal: return "정중"
+        case .minimal: return "최소"
+        case .raw: return "원문"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .polish: return "sparkles"
+        case .summarize: return "text.alignleft"
+        case .aiPrompt: return "terminal"
+        case .formal: return "envelope"
+        case .minimal: return "wand.and.stars.inverse"
+        case .raw: return "waveform"
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .polish: return "추임새 완전 제거·말 정정 반영·구어체를 자연스럽고 간결한 문장으로 정제하고 목록을 자동 정리합니다."
+        case .summarize: return "길거나 장황하게 말한 내용을 반복 없이 핵심 요점·불릿으로 압축 요약합니다."
+        case .aiPrompt: return "코딩/AI 에이전트 지시용으로 목표·요구사항·제약조건을 명확한 구조로 정리합니다."
+        case .formal: return "슬랙·이메일·보고서에 바로 쓸 수 있는 정중하고 명확한 비즈니스 문체로 정제합니다."
+        case .minimal: return "Handy 스타일: 원문 표현은 그대로 유지하고 추임새·말 정정·구두점·음성 서식 명령(줄바꿈/새 문단)만 교정합니다."
+        case .raw: return "AI 후처리 없이 음성 인식(STT) 결과를 그대로 입력합니다."
+        }
+    }
+
+    public var processingLabel: String {
+        switch self {
+        case .polish: return "AI 다듬는 중..."
+        case .summarize: return "AI 요약 중..."
+        case .aiPrompt: return "AI 프롬프트 정리 중..."
+        case .formal: return "비즈니스 문체로 다듬는 중..."
+        case .minimal: return "최소 교정 중..."
+        case .raw: return "음성 인식 중..."
+        }
+    }
+}
+
 public struct AppSettings: Codable, Sendable, Equatable {
     public var provider: AIProvider
     public var hotkey: HotkeyOption
     public var triggerMode: TriggerMode
     public var languageHint: LanguageHint
     public var enableAICleanup: Bool
+    public var cleanupStyle: CleanupStyle
     public var enableSpeakToEdit: Bool
     public var enableProviderFailover: Bool
     public var fallbackProviders: [AIProvider]
+    public var selectedInputDeviceUID: String?
     public var autoPaste: Bool
     public var restoreClipboard: Bool
     public var soundFeedback: Bool
@@ -176,9 +244,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         triggerMode: TriggerMode = .hold,
         languageHint: LanguageHint = .auto,
         enableAICleanup: Bool = true,
+        cleanupStyle: CleanupStyle = .polish,
         enableSpeakToEdit: Bool = true,
         enableProviderFailover: Bool = true,
         fallbackProviders: [AIProvider] = [.groq, .openai],
+        selectedInputDeviceUID: String? = nil,
         autoPaste: Bool = true,
         restoreClipboard: Bool = true,
         soundFeedback: Bool = true,
@@ -195,9 +265,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.triggerMode = triggerMode
         self.languageHint = languageHint
         self.enableAICleanup = enableAICleanup
+        self.cleanupStyle = cleanupStyle
         self.enableSpeakToEdit = enableSpeakToEdit
         self.enableProviderFailover = enableProviderFailover
         self.fallbackProviders = fallbackProviders
+        self.selectedInputDeviceUID = selectedInputDeviceUID
         self.autoPaste = autoPaste
         self.restoreClipboard = restoreClipboard
         self.soundFeedback = soundFeedback
@@ -217,10 +289,17 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.hotkey = try container.decodeIfPresent(HotkeyOption.self, forKey: .hotkey) ?? defaults.hotkey
         self.triggerMode = try container.decodeIfPresent(TriggerMode.self, forKey: .triggerMode) ?? defaults.triggerMode
         self.languageHint = try container.decodeIfPresent(LanguageHint.self, forKey: .languageHint) ?? defaults.languageHint
-        self.enableAICleanup = try container.decodeIfPresent(Bool.self, forKey: .enableAICleanup) ?? defaults.enableAICleanup
+        let decodedEnableCleanup = try container.decodeIfPresent(Bool.self, forKey: .enableAICleanup) ?? defaults.enableAICleanup
+        self.enableAICleanup = decodedEnableCleanup
+        if let decodedStyle = try container.decodeIfPresent(CleanupStyle.self, forKey: .cleanupStyle) {
+            self.cleanupStyle = decodedStyle
+        } else {
+            self.cleanupStyle = decodedEnableCleanup ? .polish : .raw
+        }
         self.enableSpeakToEdit = try container.decodeIfPresent(Bool.self, forKey: .enableSpeakToEdit) ?? defaults.enableSpeakToEdit
         self.enableProviderFailover = try container.decodeIfPresent(Bool.self, forKey: .enableProviderFailover) ?? defaults.enableProviderFailover
         self.fallbackProviders = try container.decodeIfPresent([AIProvider].self, forKey: .fallbackProviders) ?? defaults.fallbackProviders
+        self.selectedInputDeviceUID = try container.decodeIfPresent(String.self, forKey: .selectedInputDeviceUID)
         self.autoPaste = try container.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? defaults.autoPaste
         self.restoreClipboard = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboard) ?? defaults.restoreClipboard
         self.soundFeedback = try container.decodeIfPresent(Bool.self, forKey: .soundFeedback) ?? defaults.soundFeedback
@@ -228,9 +307,17 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.openAISTTModel = try container.decodeIfPresent(String.self, forKey: .openAISTTModel) ?? defaults.openAISTTModel
         self.openAICleanupModel = try container.decodeIfPresent(String.self, forKey: .openAICleanupModel) ?? defaults.openAICleanupModel
         self.groqSTTModel = try container.decodeIfPresent(String.self, forKey: .groqSTTModel) ?? defaults.groqSTTModel
-        self.groqCleanupModel = try container.decodeIfPresent(String.self, forKey: .groqCleanupModel) ?? defaults.groqCleanupModel
+        let decodedGroqCleanup = try container.decodeIfPresent(String.self, forKey: .groqCleanupModel) ?? defaults.groqCleanupModel
+        // Auto-migrate Groq's retired default chat model (Aug 2026)
+        self.groqCleanupModel = decodedGroqCleanup == "llama-3.3-70b-versatile"
+            ? AIProvider.groq.defaultCleanupModel
+            : decodedGroqCleanup
         self.personalDictionary = try container.decodeIfPresent(String.self, forKey: .personalDictionary) ?? defaults.personalDictionary
         self.customInstructions = try container.decodeIfPresent(String.self, forKey: .customInstructions) ?? defaults.customInstructions
+    }
+
+    public var isCleanupActive: Bool {
+        enableAICleanup && cleanupStyle != .raw
     }
 
     public func resolvedFallbackOrder() -> [AIProvider] {
