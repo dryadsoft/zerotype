@@ -19,7 +19,7 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .gemini: return "단일 호출로 음성 인식과 AI 다듬기를 한 번에 처리합니다 (한영 혼용 우수)."
         case .openai: return "gpt-4o-mini-transcribe로 받아쓰고 gpt-4o-mini로 자연스럽게 다듬습니다."
-        case .groq: return "whisper-large-v3-turbo와 초고속 LLM(gpt-oss-120b) 기반의 빠른 처리 파이프라인입니다."
+        case .groq: return "whisper-large-v3와 초고속 LLM(gpt-oss-120b) 기반의 빠른 처리 파이프라인입니다."
         }
     }
 
@@ -43,7 +43,7 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .gemini: return "gemini-3.5-flash-lite"
         case .openai: return "gpt-4o-mini-transcribe"
-        case .groq: return "whisper-large-v3-turbo"
+        case .groq: return "whisper-large-v3"
         }
     }
 
@@ -217,6 +217,9 @@ public enum CleanupStyle: String, CaseIterable, Codable, Sendable, Identifiable 
 }
 
 public struct AppSettings: Codable, Sendable, Equatable {
+    public static let currentSchemaVersion = 2
+
+    public var settingsSchemaVersion: Int
     public var provider: AIProvider
     public var hotkey: HotkeyOption
     public var triggerMode: TriggerMode
@@ -239,6 +242,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var customInstructions: String
 
     public init(
+        settingsSchemaVersion: Int = AppSettings.currentSchemaVersion,
         provider: AIProvider = .gemini,
         hotkey: HotkeyOption = .rightOption,
         triggerMode: TriggerMode = .hold,
@@ -260,6 +264,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         personalDictionary: String = "",
         customInstructions: String = ""
     ) {
+        self.settingsSchemaVersion = settingsSchemaVersion
         self.provider = provider
         self.hotkey = hotkey
         self.triggerMode = triggerMode
@@ -285,6 +290,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = AppSettings()
+        let decodedSchemaVersion = try container.decodeIfPresent(Int.self, forKey: .settingsSchemaVersion) ?? 1
+        self.settingsSchemaVersion = AppSettings.currentSchemaVersion
         self.provider = try container.decodeIfPresent(AIProvider.self, forKey: .provider) ?? defaults.provider
         self.hotkey = try container.decodeIfPresent(HotkeyOption.self, forKey: .hotkey) ?? defaults.hotkey
         self.triggerMode = try container.decodeIfPresent(TriggerMode.self, forKey: .triggerMode) ?? defaults.triggerMode
@@ -306,7 +313,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.geminiModel = try container.decodeIfPresent(String.self, forKey: .geminiModel) ?? defaults.geminiModel
         self.openAISTTModel = try container.decodeIfPresent(String.self, forKey: .openAISTTModel) ?? defaults.openAISTTModel
         self.openAICleanupModel = try container.decodeIfPresent(String.self, forKey: .openAICleanupModel) ?? defaults.openAICleanupModel
-        self.groqSTTModel = try container.decodeIfPresent(String.self, forKey: .groqSTTModel) ?? defaults.groqSTTModel
+        let decodedGroqSTT = try container.decodeIfPresent(String.self, forKey: .groqSTTModel) ?? defaults.groqSTTModel
+        // One-time migration from v1 turbo default to higher-accuracy whisper-large-v3
+        if decodedSchemaVersion < 2 && decodedGroqSTT == "whisper-large-v3-turbo" {
+            self.groqSTTModel = AIProvider.groq.defaultSTTModel
+        } else {
+            self.groqSTTModel = decodedGroqSTT
+        }
         let decodedGroqCleanup = try container.decodeIfPresent(String.self, forKey: .groqCleanupModel) ?? defaults.groqCleanupModel
         // Auto-migrate Groq's retired default chat model (Aug 2026)
         self.groqCleanupModel = decodedGroqCleanup == "llama-3.3-70b-versatile"

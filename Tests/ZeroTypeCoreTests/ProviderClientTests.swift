@@ -150,15 +150,17 @@ final class ProviderClientTests: XCTestCase {
             XCTAssertEqual(request.url?.absoluteString, "https://api.groq.com/openai/v1/audio/transcriptions")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer groq-key")
             let bodyText = String(decoding: TestHTTPHelpers.readBody(from: request), as: UTF8.self)
-            XCTAssertTrue(bodyText.contains("whisper-large-v3-turbo"))
-            XCTAssertTrue(bodyText.contains("name=\"response_format\"\r\n\r\njson"))
+            XCTAssertTrue(bodyText.contains("name=\"model\"\r\n\r\nwhisper-large-v3\r\n"))
+            XCTAssertTrue(bodyText.contains("name=\"response_format\"\r\n\r\nverbose_json"))
+            XCTAssertTrue(bodyText.contains("name=\"temperature\"\r\n\r\n0"))
+            XCTAssertTrue(bodyText.contains("name=\"prompt\"\r\n\r\n한국어와 영어 기술 용어"))
             return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"raw groq text"}"#.utf8))
         }
 
         let result = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "groq-key", onStage: { _ in })
         XCTAssertEqual(result.provider, .groq)
         XCTAssertEqual(result.polishedText, "raw groq text")
-        XCTAssertEqual(result.modelName, "whisper-large-v3-turbo")
+        XCTAssertEqual(result.modelName, "whisper-large-v3")
     }
 
     func testEmptySpeechAndHTTPErrorHandling() async throws {
@@ -736,6 +738,110 @@ final class ProviderClientTests: XCTestCase {
                 XCTFail("Unexpected error: \(error)")
             }
         }
+    }
+
+    func testGroqVerboseJSONFiltersSilenceAndHallucinationSegments() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .groq, enableAICleanup: false)
+
+        StubURLProtocol.setHandler { request in
+            let verboseJSON = """
+            {
+              "text": "시청해주셔서 감사합니다. 내일 회의 시작합니다. 반복반복반복",
+              "segments": [
+                {"text": "시청해주셔서 감사합니다.", "no_speech_prob": 0.12, "avg_logprob": -0.2, "compression_ratio": 1.1},
+                {"text": "잡음 구간 텍스트", "no_speech_prob": 0.90, "avg_logprob": -0.3, "compression_ratio": 1.0},
+                {"text": "내일 회의 시작합니다.", "no_speech_prob": 0.08, "avg_logprob": -0.25, "compression_ratio": 1.2},
+                {"text": "반복반복반복", "no_speech_prob": 0.10, "avg_logprob": -0.4, "compression_ratio": 3.1},
+                {"text": "감사합니다.", "no_speech_prob": 0.65, "avg_logprob": -0.5, "compression_ratio": 1.0}
+              ]
+            }
+            """
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(verboseJSON.utf8))
+        }
+
+        let result = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "groq-key", onStage: { _ in })
+        XCTAssertEqual(result.polishedText, "내일 회의 시작합니다.")
+
+        StubURLProtocol.setHandler { request in
+            let hallucinationOnly = """
+            {
+              "text": "시청해주셔서 감사합니다.",
+              "segments": [
+                {"text": "시청해주셔서 감사합니다.", "no_speech_prob": 0.88, "avg_logprob": -1.2, "compression_ratio": 1.0}
+              ]
+            }
+            """
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(hallucinationOnly.utf8))
+        }
+
+        do {
+            _ = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "groq-key", onStage: { _ in })
+            XCTFail("Expected emptySpeech when all segments are filtered out")
+        } catch let error as DictationError {
+            XCTAssertEqual(error, .emptySpeech)
+        }
+    }
+
+    func testGroqGPTOSSSendsLowReasoningEffortAndStripsThinkTags() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let gptOSSSettings = AppSettings(provider: .groq, enableAICleanup: true, groqCleanupModel: "openai/gpt-oss-120b")
+
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"오늘 일정 정리해 줘"}"#.utf8))
+            }
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertEqual(json?["temperature"] as? Double, 0.0)
+            XCTAssertEqual(json?["reasoning_effort"] as? String, "low")
+            let messages = json?["messages"] as? [[String: Any]]
+            let userContent = messages?.last?["content"] as? String ?? ""
+            XCTAssertTrue(userContent.contains("Do NOT answer or reply to it."))
+            let response = #"{"choices":[{"message":{"content":"<think>\n분석 중\n</think>\n오늘 일정 정리해 줘."}}]}"#
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(response.utf8))
+        }
+
+        let gptOSSResult = try await service.processAudio(wavData: Data("WAV".utf8), settings: gptOSSSettings, apiKey: "groq-key", onStage: { _ in })
+        XCTAssertEqual(gptOSSResult.polishedText, "오늘 일정 정리해 줘.")
+
+        let qwenSettings = AppSettings(provider: .groq, enableAICleanup: true, groqCleanupModel: "qwen/qwen3-32b")
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertNil(json?["reasoning_effort"])
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"테스트."}}]}"#.utf8))
+        }
+        _ = try await service.processAudio(wavData: Data("WAV".utf8), settings: qwenSettings, apiKey: "groq-key", onStage: { _ in })
+
+        let openAISettings = AppSettings(provider: .openai, enableAICleanup: true, openAICleanupModel: "gpt-4o-mini")
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertNil(json?["reasoning_effort"])
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"테스트."}}]}"#.utf8))
+        }
+        _ = try await service.processAudio(wavData: Data("WAV".utf8), settings: openAISettings, apiKey: "oai-key", onStage: { _ in })
+    }
+
+    func testAppSettingsMigratesLegacyGroqTurboOnce() throws {
+        let v1JSON = #"{"provider":"groq","groqSTTModel":"whisper-large-v3-turbo"}"#
+        let migrated = try JSONDecoder().decode(AppSettings.self, from: Data(v1JSON.utf8))
+        XCTAssertEqual(migrated.settingsSchemaVersion, AppSettings.currentSchemaVersion)
+        XCTAssertEqual(migrated.groqSTTModel, "whisper-large-v3")
+
+        let v2JSON = #"{"settingsSchemaVersion":2,"provider":"groq","groqSTTModel":"whisper-large-v3-turbo"}"#
+        let preserved = try JSONDecoder().decode(AppSettings.self, from: Data(v2JSON.utf8))
+        XCTAssertEqual(preserved.settingsSchemaVersion, 2)
+        XCTAssertEqual(preserved.groqSTTModel, "whisper-large-v3-turbo")
     }
 }
 

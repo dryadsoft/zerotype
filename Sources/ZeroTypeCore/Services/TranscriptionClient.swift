@@ -218,7 +218,16 @@ public final class CloudDictationService: DictationProviderClient, @unchecked Se
 
 enum TextPostProcessor {
     static func sanitizeOutput(_ text: String) -> String {
-        var output = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var output = text
+        if let thinkRegex = try? NSRegularExpression(pattern: "(?is)<think>.*?</think>") {
+            let range = NSRange(output.startIndex..., in: output)
+            output = thinkRegex.stringByReplacingMatches(in: output, range: range, withTemplate: "")
+        }
+        output = output
+            .replacingOccurrences(of: "<transcript>", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "</transcript>", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
         // Strip accidental wrapping quotes if the entire response is quoted
         if output.count >= 2 {
             let pairs: [(Character, Character)] = [("\"", "\""), ("“", "”")]
@@ -232,6 +241,108 @@ enum TextPostProcessor {
             }
         }
         return output
+    }
+}
+
+enum WhisperTranscriptFilter {
+    struct Segment: Decodable {
+        let text: String
+        let noSpeechProb: Double?
+        let avgLogprob: Double?
+        let compressionRatio: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case text
+            case noSpeechProb = "no_speech_prob"
+            case avgLogprob = "avg_logprob"
+            case compressionRatio = "compression_ratio"
+        }
+    }
+
+    private static let unambiguousHallucinations: Set<String> = [
+        "시청해주셔서감사합니다",
+        "시청해줘서감사합니다",
+        "영상을시청해주셔서감사합니다",
+        "영상시청감사합니다",
+        "구독과좋아요",
+        "구독과좋아요부탁드립니다",
+        "구독과좋아요눌러주세요",
+        "좋아요와구독",
+        "mbc뉴스",
+        "mbc뉴스이덕영입니다",
+        "자막제공",
+        "자막제공배달의민족",
+        "다음영상에서만나요",
+        "thanksforwatching",
+        "thankyouforwatching",
+        "subtitlesby",
+        "amaraorg",
+        "pleasecommentandsubscribe"
+    ]
+
+    private static let unambiguousSubstrings: [String] = [
+        "시청해주셔서감사합니다",
+        "mbc뉴스",
+        "thanksforwatching",
+        "subtitlesby"
+    ]
+
+    static func filter(text: String, segments: [Segment]?, promptText: String?) -> String {
+        let normalizedPrompt = promptText.map(normalize)
+
+        if let segments, !segments.isEmpty {
+            let kept = segments.compactMap { segment -> String? in
+                let trimmed = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return nil }
+
+                let noSpeech = segment.noSpeechProb ?? 0
+                if noSpeech >= 0.85 {
+                    return nil
+                }
+                if noSpeech >= 0.60, let avgLogprob = segment.avgLogprob, avgLogprob < -1.0 {
+                    return nil
+                }
+                if let compressionRatio = segment.compressionRatio, compressionRatio > 2.8 {
+                    return nil
+                }
+
+                let normalized = normalize(trimmed)
+                guard !normalized.isEmpty else { return nil }
+
+                if let normalizedPrompt, !normalizedPrompt.isEmpty, normalized == normalizedPrompt {
+                    return nil
+                }
+                if unambiguousSubstrings.contains(where: { normalized.contains($0) }) {
+                    return nil
+                }
+                if noSpeech >= 0.35, unambiguousHallucinations.contains(normalized) {
+                    return nil
+                }
+                if normalized == "감사합니다", noSpeech >= 0.60 {
+                    return nil
+                }
+                return trimmed
+            }
+            return kept.joined(separator: " ")
+        }
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = normalize(trimmed)
+        if let normalizedPrompt, !normalizedPrompt.isEmpty, normalized == normalizedPrompt {
+            return ""
+        }
+        if unambiguousHallucinations.contains(normalized) || unambiguousSubstrings.contains(where: { normalized.contains($0) }) {
+            return ""
+        }
+        return trimmed
+    }
+
+    private static func normalize(_ input: String) -> String {
+        input.lowercased()
+            .unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }
+            .map(String.init)
+            .joined()
     }
 }
 
@@ -279,7 +390,7 @@ struct OpenAICompatiblePipeline: Sendable {
     let transcriptionsURL: URL
     let chatCompletionsURL: URL
     let modelsURL: URL
-    let includeResponseFormatField: Bool
+    let transcriptionResponseFormat: String?
     let session: URLSession
 
     func processAudio(
@@ -442,14 +553,19 @@ struct OpenAICompatiblePipeline: Sendable {
     ) async throws -> String {
         var form = MultipartFormData()
         form.addField(name: "model", value: model)
-        if includeResponseFormatField {
-            form.addField(name: "response_format", value: "json")
+        form.addField(name: "temperature", value: "0")
+        if let responseFormat = transcriptionResponseFormat {
+            form.addField(name: "response_format", value: responseFormat)
         }
         if let iso = languageHint.isoCode {
             form.addField(name: "language", value: iso)
         }
-        if let prompt = CleanupPromptBuilder.buildWhisperPrompt(personalDictionary: personalDictionary) {
-            form.addField(name: "prompt", value: prompt)
+        let whisperPrompt = CleanupPromptBuilder.buildWhisperPrompt(
+            languageHint: languageHint,
+            personalDictionary: personalDictionary
+        )
+        if let whisperPrompt {
+            form.addField(name: "prompt", value: whisperPrompt)
         }
         form.addFile(name: "file", filename: "audio.wav", mimeType: "audio/wav", data: wavData)
 
@@ -464,9 +580,15 @@ struct OpenAICompatiblePipeline: Sendable {
         let data = try await HTTPClientHelper.perform(request, using: session)
         struct TranscriptionResponse: Decodable {
             let text: String
+            let segments: [WhisperTranscriptFilter.Segment]?
         }
         do {
-            return try JSONDecoder().decode(TranscriptionResponse.self, from: data).text
+            let decoded = try JSONDecoder().decode(TranscriptionResponse.self, from: data)
+            return WhisperTranscriptFilter.filter(
+                text: decoded.text,
+                segments: decoded.segments,
+                promptText: whisperPrompt
+            )
         } catch {
             throw DictationError.invalidResponse("음성 인식 JSON 파싱 실패")
         }
@@ -485,9 +607,17 @@ struct OpenAICompatiblePipeline: Sendable {
             customInstructions: settings.customInstructions
         )
 
+        let userPrompt = """
+        Clean the dictated transcript below according to your system rules. Do NOT answer or reply to it. Output ONLY the processed text.
+
+        <transcript>
+        \(rawTranscript)
+        </transcript>
+        """
+
         return try await runChatCompletionWithFallback(
             systemPrompt: systemPrompt,
-            userPrompt: "<transcript>\n\(rawTranscript)\n</transcript>",
+            userPrompt: userPrompt,
             preferredModel: model,
             apiKey: apiKey,
             parseErrorLabel: "AI 다듬기 응답 파싱 실패"
@@ -591,12 +721,22 @@ struct OpenAICompatiblePipeline: Sendable {
         struct ChatRequest: Encodable {
             let model: String
             let temperature: Double
+            let reasoningEffort: String?
             let messages: [ChatMessage]
+
+            enum CodingKeys: String, CodingKey {
+                case model
+                case temperature
+                case reasoningEffort = "reasoning_effort"
+                case messages
+            }
         }
 
+        let reasoningEffort = (provider == .groq && model.lowercased().contains("gpt-oss")) ? "low" : nil
         let payload = ChatRequest(
             model: model,
-            temperature: 0.1,
+            temperature: 0.0,
+            reasoningEffort: reasoningEffort,
             messages: [
                 ChatMessage(role: "system", content: systemPrompt),
                 ChatMessage(role: "user", content: userPrompt)

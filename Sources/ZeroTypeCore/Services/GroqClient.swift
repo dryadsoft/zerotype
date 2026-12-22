@@ -12,7 +12,7 @@ public final class GroqClient: DictationProviderClient, @unchecked Sendable {
             transcriptionsURL: URL(string: "\(baseURL)/audio/transcriptions")!,
             chatCompletionsURL: URL(string: "\(baseURL)/chat/completions")!,
             modelsURL: URL(string: "\(baseURL)/models")!,
-            includeResponseFormatField: true,
+            transcriptionResponseFormat: "verbose_json",
             session: session
         )
     }

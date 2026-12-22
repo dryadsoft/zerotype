@@ -293,6 +293,29 @@ struct SettingsView: View {
                         .disabled(!controller.settings.isCleanupActive)
                 case .groq:
                     TextField("음성 인식(STT) 모델", text: $controller.settings.groqSTTModel)
+                    HStack(spacing: 6) {
+                        let sttPresets: [(id: String, label: String)] = [
+                            ("whisper-large-v3", "whisper-large-v3 (정확도 추천)"),
+                            ("whisper-large-v3-turbo", "whisper-large-v3-turbo (초고속)")
+                        ]
+                        ForEach(sttPresets, id: \.id) { preset in
+                            let isSelected = controller.settings.groqSTTModel == preset.id
+                            Button(preset.label) {
+                                controller.settings.groqSTTModel = preset.id
+                            }
+                            .font(.caption2.monospaced())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                isSelected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12),
+                                in: Capsule()
+                            )
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Text("한국어·한영 혼용 정확도는 whisper-large-v3 + 일반 탭 '언어: 한국어' 조합을 추천합니다.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     TextField("AI 다듬기 모델", text: $controller.settings.groqCleanupModel)
                         .disabled(!controller.settings.isCleanupActive)
                 }

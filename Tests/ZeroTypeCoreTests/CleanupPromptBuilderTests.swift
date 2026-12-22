@@ -129,4 +129,53 @@ final class CleanupPromptBuilderTests: XCTestCase {
         XCTAssertTrue(gemini.systemPrompt.contains("존댓말 유지"))
         XCTAssertTrue(gemini.userPrompt.contains("<selected_text>\n내일 회의 있습니다.\n</selected_text>"))
     }
+
+    func testBuildWhisperPromptIncludesDefaultCueDictionaryAndLengthCap() {
+        let emptyKorean = CleanupPromptBuilder.buildWhisperPrompt(languageHint: .korean, personalDictionary: "")
+        XCTAssertEqual(emptyKorean, "한국어와 영어 기술 용어가 섞인 자연스러운 음성 받아쓰기입니다.")
+
+        let emptyEnglish = CleanupPromptBuilder.buildWhisperPrompt(languageHint: .english, personalDictionary: "")
+        XCTAssertEqual(emptyEnglish, "Natural spoken dictation with clear punctuation and technical terms.")
+
+        let withTerms = CleanupPromptBuilder.buildWhisperPrompt(languageHint: .auto, personalDictionary: "Groq, ZeroType, SwiftUI")
+        XCTAssertNotNil(withTerms)
+        XCTAssertTrue(withTerms!.contains("한국어와 영어 기술 용어"))
+        XCTAssertTrue(withTerms!.contains("Groq, ZeroType, SwiftUI"))
+
+        let hugeDict = (0..<200).map { "TermNumber\($0)" }.joined(separator: ", ")
+        let capped = CleanupPromptBuilder.buildWhisperPrompt(languageHint: .korean, personalDictionary: hugeDict)
+        XCTAssertNotNil(capped)
+        XCTAssertLessThanOrEqual(capped!.count, 600)
+    }
+
+    func testTwoStageCleanupPromptIncludesSTTRecoveryAndNoChatbotReplyRules() {
+        let twoStagePolish = CleanupPromptBuilder.buildCleanupSystemPrompt(
+            style: .polish,
+            languageHint: .korean,
+            personalDictionary: "Groq",
+            customInstructions: ""
+        )
+        XCTAssertTrue(twoStagePolish.contains("STT error recovery:"))
+        XCTAssertTrue(twoStagePolish.contains("Never answer or reply"))
+        XCTAssertTrue(twoStagePolish.contains("Groq API로 Whisper large v3 테스트해 줘."))
+
+        let audioOnlyPolish = CleanupPromptBuilder.buildGeminiAudioPrompt(
+            enableCleanup: true,
+            style: .polish,
+            languageHint: .korean,
+            personalDictionary: "Groq",
+            customInstructions: ""
+        )
+        XCTAssertFalse(audioOnlyPolish.systemPrompt.contains("STT error recovery:"))
+        XCTAssertTrue(audioOnlyPolish.systemPrompt.contains("Never answer or reply"))
+
+        let twoStageMinimal = CleanupPromptBuilder.buildCleanupSystemPrompt(
+            style: .minimal,
+            languageHint: .auto,
+            personalDictionary: "",
+            customInstructions: ""
+        )
+        XCTAssertTrue(twoStageMinimal.contains("STT error recovery:"))
+        XCTAssertTrue(twoStageMinimal.contains("Never answer or reply"))
+    }
 }
