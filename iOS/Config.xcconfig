@@ -5,8 +5,8 @@
 DEVELOPMENT_TEAM =
 BUNDLE_ID_PREFIX = com.zerotype
 APP_GROUP_ID = group.com.zerotype.shared
-MARKETING_VERSION = 0.1.1
-CURRENT_PROJECT_VERSION = 2
+MARKETING_VERSION = 0.1.2
+CURRENT_PROJECT_VERSION = 3
 
 // Optional local overrides (ignored by Git)
 #include? "Config.local.xcconfig"
