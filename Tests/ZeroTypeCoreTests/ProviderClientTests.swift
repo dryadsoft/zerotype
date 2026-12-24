@@ -94,6 +94,11 @@ final class ProviderClientTests: XCTestCase {
             XCTAssertEqual(inlineData?["mime_type"] as? String, "audio/wav")
             XCTAssertEqual(inlineData?["data"] as? String, dummyWAV.base64EncodedString())
 
+            let generationConfig = json?["generationConfig"] as? [String: Any]
+            XCTAssertEqual(generationConfig?["temperature"] as? Double, 0.0)
+            let thinkingConfig = generationConfig?["thinkingConfig"] as? [String: Any]
+            XCTAssertEqual(thinkingConfig?["thinkingBudget"] as? Int, 0)
+
             let responseJSON = """
             {"candidates":[{"content":{"parts":[{"text":"\\"내일 4시에 만나자.\\""}]}}]}
             """
@@ -842,6 +847,148 @@ final class ProviderClientTests: XCTestCase {
         let preserved = try JSONDecoder().decode(AppSettings.self, from: Data(v2JSON.utf8))
         XCTAssertEqual(preserved.settingsSchemaVersion, 2)
         XCTAssertEqual(preserved.groqSTTModel, "whisper-large-v3-turbo")
+    }
+
+    func testGeminiThinkingConfigVariesByModelGeneration() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+
+        let gemini3Settings = AppSettings(provider: .gemini, geminiModel: "gemini-3.5-flash-lite")
+        StubURLProtocol.setHandler { request in
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            let generationConfig = json?["generationConfig"] as? [String: Any]
+            let thinkingConfig = generationConfig?["thinkingConfig"] as? [String: Any]
+            XCTAssertEqual(thinkingConfig?["thinkingLevel"] as? String, "minimal")
+            XCTAssertNil(thinkingConfig?["thinkingBudget"])
+            return (
+                TestHTTPHelpers.makeResponse(url: request.url!),
+                Data(#"{"candidates":[{"content":{"parts":[{"text":"gemini 3 ok"}]}}]}"#.utf8)
+            )
+        }
+        let r3 = try await service.processAudio(wavData: Data("WAV".utf8), settings: gemini3Settings, apiKey: "gem-key", onStage: { _ in })
+        XCTAssertEqual(r3.polishedText, "gemini 3 ok")
+
+        let gemini2Settings = AppSettings(provider: .gemini, geminiModel: "gemini-2.0-flash")
+        StubURLProtocol.setHandler { request in
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            let generationConfig = json?["generationConfig"] as? [String: Any]
+            XCTAssertNil(generationConfig?["thinkingConfig"])
+            return (
+                TestHTTPHelpers.makeResponse(url: request.url!),
+                Data(#"{"candidates":[{"content":{"parts":[{"text":"gemini 2 ok"}]}}]}"#.utf8)
+            )
+        }
+        let r2 = try await service.processAudio(wavData: Data("WAV".utf8), settings: gemini2Settings, apiKey: "gem-key", onStage: { _ in })
+        XCTAssertEqual(r2.polishedText, "gemini 2 ok")
+    }
+
+    func testGeminiThinkingConfigFallsBackOn400AndCachesUnsupportedModel() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .gemini, geminiModel: "gemini-3.5-flash-lite")
+
+        final class Counter: @unchecked Sendable {
+            var calls = 0
+        }
+        let counter = Counter()
+
+        StubURLProtocol.setHandler { request in
+            counter.calls += 1
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            let generationConfig = json?["generationConfig"] as? [String: Any]
+            if counter.calls == 1 {
+                XCTAssertNotNil(generationConfig?["thinkingConfig"])
+                return (
+                    TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 400),
+                    Data(#"{"error":{"message":"thinkingConfig is not supported"}}"#.utf8)
+                )
+            }
+            XCTAssertNil(generationConfig?["thinkingConfig"])
+            return (
+                TestHTTPHelpers.makeResponse(url: request.url!),
+                Data(#"{"candidates":[{"content":{"parts":[{"text":"fallback ok"}]}}]}"#.utf8)
+            )
+        }
+
+        let first = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "gem-key", onStage: { _ in })
+        XCTAssertEqual(first.polishedText, "fallback ok")
+        XCTAssertEqual(counter.calls, 2)
+
+        counter.calls = 0
+        StubURLProtocol.setHandler { request in
+            counter.calls += 1
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            let generationConfig = json?["generationConfig"] as? [String: Any]
+            XCTAssertNil(generationConfig?["thinkingConfig"])
+            return (
+                TestHTTPHelpers.makeResponse(url: request.url!),
+                Data(#"{"candidates":[{"content":{"parts":[{"text":"cached ok"}]}}]}"#.utf8)
+            )
+        }
+
+        let second = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "gem-key", onStage: { _ in })
+        XCTAssertEqual(second.polishedText, "cached ok")
+        XCTAssertEqual(counter.calls, 1)
+    }
+
+    func testGeminiCachesResolvedFallbackModelAcrossCalls() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .gemini, geminiModel: "gemini-2.5-flash")
+
+        final class TraceBox: @unchecked Sendable {
+            var paths: [String] = []
+        }
+        let trace = TraceBox()
+
+        StubURLProtocol.setHandler { request in
+            let path = request.url?.path ?? ""
+            trace.paths.append(path)
+            if path.hasSuffix("/gemini-2.5-flash:generateContent") {
+                return (
+                    TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 404),
+                    Data(#"{"error":{"message":"Model not found"}}"#.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path.hasSuffix("/models") {
+                let listJSON = """
+                {
+                  "models": [
+                    {"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]},
+                    {"name":"models/gemini-2.0-flash","supportedGenerationMethods":["generateContent"]}
+                  ]
+                }
+                """
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(listJSON.utf8))
+            }
+            if path.hasSuffix("/gemini-3.5-flash-lite:generateContent") {
+                let body = TestHTTPHelpers.readBody(from: request)
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                let generationConfig = json?["generationConfig"] as? [String: Any]
+                let thinkingConfig = generationConfig?["thinkingConfig"] as? [String: Any]
+                XCTAssertEqual(thinkingConfig?["thinkingLevel"] as? String, "minimal")
+                return (
+                    TestHTTPHelpers.makeResponse(url: request.url!),
+                    Data(#"{"candidates":[{"content":{"parts":[{"text":"resolved ok"}]}}]}"#.utf8)
+                )
+            }
+            XCTFail("Unexpected request: \(path)")
+            throw URLError(.badURL)
+        }
+
+        let first = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "gem-key", onStage: { _ in })
+        XCTAssertEqual(first.modelName, "gemini-3.5-flash-lite")
+        XCTAssertEqual(trace.paths.count, 3)
+
+        trace.paths = []
+        let second = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "gem-key", onStage: { _ in })
+        XCTAssertEqual(second.modelName, "gemini-3.5-flash-lite")
+        XCTAssertEqual(trace.paths.count, 1)
+        XCTAssertTrue(trace.paths[0].hasSuffix("/gemini-3.5-flash-lite:generateContent"))
     }
 }
 

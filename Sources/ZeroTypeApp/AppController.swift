@@ -341,6 +341,7 @@ final class AppController: ObservableObject {
             }
 
             do {
+                let apiStart = Date()
                 let result = try await self.dictationService.processAudioWithFailover(
                     wavData: recorded.wavData,
                     selectedText: selectedText,
@@ -360,6 +361,22 @@ final class AppController: ObservableObject {
                         )
                     }
                 )
+                let elapsedMs = Int(Date().timeIntervalSince(apiStart) * 1000)
+                Self.logger.info(
+                    "Dictation succeeded provider=\(result.provider.displayName, privacy: .public) model=\(result.modelName ?? "unknown", privacy: .public) elapsedMs=\(elapsedMs)"
+                )
+
+                if result.provider == .gemini,
+                   let resolvedModel = result.modelName,
+                   !resolvedModel.isEmpty,
+                   self.settings.effectiveGeminiModel() == currentSettings.effectiveGeminiModel(),
+                   self.settings.effectiveGeminiModel().lowercased() != resolvedModel.lowercased() {
+                    let previousModel = self.settings.effectiveGeminiModel()
+                    self.settings.geminiModel = resolvedModel
+                    Self.logger.info(
+                        "Auto-updated Gemini model setting \(previousModel, privacy: .public) -> \(resolvedModel, privacy: .public)"
+                    )
+                }
 
                 let entry = DictationEntry(
                     rawTranscript: result.rawTranscript,

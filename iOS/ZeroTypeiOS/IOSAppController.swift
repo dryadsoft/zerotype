@@ -313,6 +313,14 @@ final class IOSAppController: ObservableObject {
                     }
                 )
 
+                if result.provider == .gemini,
+                   let resolvedModel = result.modelName,
+                   !resolvedModel.isEmpty,
+                   self.settings.effectiveGeminiModel() == currentSettings.effectiveGeminiModel(),
+                   self.settings.effectiveGeminiModel().lowercased() != resolvedModel.lowercased() {
+                    self.settings.geminiModel = resolvedModel
+                }
+
                 let entry = DictationEntry(
                     rawTranscript: result.rawTranscript,
                     polishedText: result.polishedText,

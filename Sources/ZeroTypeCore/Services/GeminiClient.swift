@@ -3,6 +3,9 @@ import Foundation
 public final class GeminiClient: DictationProviderClient, @unchecked Sendable {
     private let session: URLSession
     private let baseURL: String
+    private let cacheLock = NSLock()
+    private var resolvedModelAliases: [String: String] = [:]
+    private var thinkingUnsupportedModels: Set<String> = []
 
     public init(
         session: URLSession = .shared,
@@ -10,6 +13,126 @@ public final class GeminiClient: DictationProviderClient, @unchecked Sendable {
     ) {
         self.session = session
         self.baseURL = baseURL
+    }
+
+    static func thinkingConfig(for model: String) -> [String: Any]? {
+        let lower = model.lowercased()
+        if lower.hasPrefix("gemini-3") {
+            return ["thinkingLevel": lower.contains("flash") ? "minimal" : "low"]
+        }
+        if lower.hasPrefix("gemini-2.5") {
+            return ["thinkingBudget": lower.contains("pro") ? 128 : 0]
+        }
+        return nil
+    }
+
+    private func cachedResolvedModel(for configuredModel: String) -> String? {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return resolvedModelAliases[key]
+    }
+
+    private func cacheResolvedModel(_ resolvedModel: String, for configuredModel: String) {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resolvedModelAliases[key] = resolvedModel
+    }
+
+    private func clearResolvedModel(for configuredModel: String) {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resolvedModelAliases.removeValue(forKey: key)
+    }
+
+    private func isThinkingUnsupported(_ model: String) -> Bool {
+        let key = model.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return thinkingUnsupportedModels.contains(key)
+    }
+
+    private func markThinkingUnsupported(_ model: String) {
+        let key = model.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        thinkingUnsupportedModels.insert(key)
+    }
+
+    private func makeAudioPayload(
+        systemPrompt: String,
+        userPrompt: String,
+        wavData: Data,
+        model: String,
+        includeThinkingConfig: Bool
+    ) -> [String: Any] {
+        var generationConfig: [String: Any] = [
+            "temperature": 0.0
+        ]
+        if includeThinkingConfig,
+           !isThinkingUnsupported(model),
+           let thinking = Self.thinkingConfig(for: model) {
+            generationConfig["thinkingConfig"] = thinking
+        }
+
+        return [
+            "system_instruction": [
+                "parts": [["text": systemPrompt]]
+            ],
+            "contents": [
+                [
+                    "role": "user",
+                    "parts": [
+                        [
+                            "inline_data": [
+                                "mime_type": "audio/wav",
+                                "data": wavData.base64EncodedString()
+                            ]
+                        ],
+                        [
+                            "text": userPrompt
+                        ]
+                    ]
+                ]
+            ],
+            "generationConfig": generationConfig
+        ]
+    }
+
+    private func generateAudioContent(
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        wavData: Data,
+        apiKey: String
+    ) async throws -> String {
+        let willIncludeThinking = !isThinkingUnsupported(model) && Self.thinkingConfig(for: model) != nil
+        let payload = makeAudioPayload(
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            wavData: wavData,
+            model: model,
+            includeThinkingConfig: willIncludeThinking
+        )
+
+        do {
+            return try await generateContent(model: model, payload: payload, apiKey: apiKey)
+        } catch let error as DictationError {
+            guard case .httpError(statusCode: 400, _) = error, willIncludeThinking else {
+                throw error
+            }
+            markThinkingUnsupported(model)
+            let fallbackPayload = makeAudioPayload(
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                wavData: wavData,
+                model: model,
+                includeThinkingConfig: false
+            )
+            return try await generateContent(model: model, payload: fallbackPayload, apiKey: apiKey)
+        }
     }
 
     public func processAudio(
@@ -44,50 +167,41 @@ public final class GeminiClient: DictationProviderClient, @unchecked Sendable {
             )
         }
 
-        let payload: [String: Any] = [
-            "system_instruction": [
-                "parts": [["text": prompts.systemPrompt]]
-            ],
-            "contents": [
-                [
-                    "role": "user",
-                    "parts": [
-                        [
-                            "inline_data": [
-                                "mime_type": "audio/wav",
-                                "data": wavData.base64EncodedString()
-                            ]
-                        ],
-                        [
-                            "text": prompts.userPrompt
-                        ]
-                    ]
-                ]
-            ],
-            "generationConfig": [
-                "temperature": 0.1
-            ]
-        ]
-
-        let preferredModel = settings.effectiveGeminiModel()
-        var usedModel = preferredModel
+        let configuredModel = settings.effectiveGeminiModel()
+        let initialModel = cachedResolvedModel(for: configuredModel) ?? configuredModel
+        var usedModel = initialModel
         let text: String
         do {
-            text = try await generateContent(model: preferredModel, payload: payload, apiKey: apiKey)
+            text = try await generateAudioContent(
+                model: initialModel,
+                systemPrompt: prompts.systemPrompt,
+                userPrompt: prompts.userPrompt,
+                wavData: wavData,
+                apiKey: apiKey
+            )
         } catch let primaryError as DictationError {
             guard case .httpError(statusCode: 404, _) = primaryError else {
                 throw primaryError
             }
+            clearResolvedModel(for: configuredModel)
             // Configured model is unavailable/deprecated — discover live models and retry top candidates
+            let excluded = Set([configuredModel.lowercased(), initialModel.lowercased()])
             let candidates = (try? await listAvailableModels(apiKey: apiKey))?
-                .filter { $0.lowercased() != preferredModel.lowercased() }
+                .filter { !excluded.contains($0.lowercased()) }
                 .prefix(3) ?? []
 
             var resolvedText: String?
             for candidate in candidates {
-                if let output = try? await generateContent(model: candidate, payload: payload, apiKey: apiKey) {
+                if let output = try? await generateAudioContent(
+                    model: candidate,
+                    systemPrompt: prompts.systemPrompt,
+                    userPrompt: prompts.userPrompt,
+                    wavData: wavData,
+                    apiKey: apiKey
+                ) {
                     resolvedText = output
                     usedModel = candidate
+                    cacheResolvedModel(candidate, for: configuredModel)
                     break
                 }
             }
@@ -128,6 +242,7 @@ public final class GeminiClient: DictationProviderClient, @unchecked Sendable {
             _ = try await generateContent(model: model, payload: pingPayload, apiKey: apiKey, timeout: 15, requireNonEmptyText: false)
         } catch let error as DictationError {
             if case .httpError(statusCode: 404, _) = error {
+                clearResolvedModel(for: model)
                 let suggestions = (try? await listAvailableModels(apiKey: apiKey))?.prefix(3) ?? []
                 if !suggestions.isEmpty {
                     let listText = suggestions.joined(separator: ", ")
