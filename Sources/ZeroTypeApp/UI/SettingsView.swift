@@ -1,5 +1,11 @@
+import AppKit
 import SwiftUI
 import ZeroTypeCore
+
+private enum ShortcutRecorderTarget: Hashable {
+    case cycleProvider
+    case cycleStyle
+}
 
 struct SettingsView: View {
     @ObservedObject var controller: AppController
@@ -14,6 +20,9 @@ struct SettingsView: View {
     @State private var availableModels: [String] = []
     @State private var isLoadingModels = false
     @State private var modelsError: String?
+    @State private var activeRecorder: ShortcutRecorderTarget?
+    @State private var shortcutHint: String?
+    @State private var shortcutMonitor: Any?
 
     enum SettingsTab: Hashable {
         case general
@@ -55,9 +64,11 @@ struct SettingsView: View {
             audioDeviceManager.refreshDevices()
         }
         .onDisappear {
+            stopShortcutRecording()
             controller.stopMicTest()
         }
         .onChange(of: selectedTab) { _, newTab in
+            stopShortcutRecording()
             if newTab != .general {
                 controller.stopMicTest()
             }
@@ -108,6 +119,42 @@ struct SettingsView: View {
                 }
 
                 Text(controller.settings.triggerMode.shortDescription + " 녹음 중 Esc를 누르면 취소됩니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("빠른 전환 단축키") {
+                shortcutRow(
+                    title: "AI 제공자 전환",
+                    subtitle: "API 키가 등록된 제공자 순환",
+                    target: .cycleProvider,
+                    shortcut: $controller.settings.cycleProviderShortcut,
+                    defaultShortcut: .defaultCycleProvider
+                )
+
+                shortcutRow(
+                    title: "변환 모드 전환",
+                    subtitle: "정제 → 요약 → 프롬프트 → 정중 → 최소 → 원문",
+                    target: .cycleStyle,
+                    shortcut: $controller.settings.cycleStyleShortcut,
+                    defaultShortcut: .defaultCycleStyle
+                )
+
+                if let shortcutHint {
+                    Text(shortcutHint)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
+                if controller.settings.cycleProviderShortcut.isEnabled
+                    && controller.settings.cycleStyleShortcut.isEnabled
+                    && controller.settings.cycleProviderShortcut.matchesKeyCombo(controller.settings.cycleStyleShortcut) {
+                    Label("두 전환 단축키가 같습니다. 서로 다른 조합으로 설정해주세요.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
+                Text("키 버튼을 누른 뒤 원하는 조합(예: ⌘/⌥/⌃/⇧ + 키)을 누르세요. Esc는 취소, Delete는 끄기입니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -500,6 +547,120 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding(.top, 4)
+    }
+
+    private func shortcutRow(
+        title: String,
+        subtitle: String,
+        target: ShortcutRecorderTarget,
+        shortcut: Binding<KeyShortcut>,
+        defaultShortcut: KeyShortcut
+    ) -> some View {
+        let isRecording = (activeRecorder == target)
+        return HStack(spacing: 10) {
+            Toggle(isOn: shortcut.isEnabled) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.checkbox)
+
+            Spacer()
+
+            Button {
+                if isRecording {
+                    stopShortcutRecording()
+                } else {
+                    startShortcutRecording(for: target)
+                }
+            } label: {
+                Text(isRecording ? "키 입력 중... (Esc)" : shortcut.wrappedValue.displayString)
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(isRecording ? Color.accentColor : (shortcut.wrappedValue.isEnabled ? .primary : .secondary))
+                    .frame(minWidth: 112)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        isRecording ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 6)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(isRecording ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                stopShortcutRecording()
+                shortcut.wrappedValue = defaultShortcut
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderless)
+            .help("기본값(\(defaultShortcut.keyComboString))으로 복원")
+        }
+    }
+
+    private func startShortcutRecording(for target: ShortcutRecorderTarget) {
+        stopShortcutRecording()
+        activeRecorder = target
+        shortcutHint = nil
+        controller.setShortcutRecording(true)
+
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            let keyCode = event.keyCode
+            let hasModifier = !flags.isEmpty
+
+            if !hasModifier && keyCode == 53 {
+                stopShortcutRecording()
+                return nil
+            }
+            if !hasModifier && (keyCode == 51 || keyCode == 117) {
+                if target == .cycleProvider {
+                    controller.settings.cycleProviderShortcut.isEnabled = false
+                } else {
+                    controller.settings.cycleStyleShortcut.isEnabled = false
+                }
+                stopShortcutRecording()
+                return nil
+            }
+            if !hasModifier {
+                shortcutHint = "⌘, ⌥, ⌃, ⇧ 중 하나 이상을 함께 눌러주세요."
+                return nil
+            }
+
+            let newShortcut = KeyShortcut(
+                keyCode: keyCode,
+                command: flags.contains(.command),
+                option: flags.contains(.option),
+                control: flags.contains(.control),
+                shift: flags.contains(.shift),
+                isEnabled: true
+            )
+            if target == .cycleProvider {
+                controller.settings.cycleProviderShortcut = newShortcut
+            } else {
+                controller.settings.cycleStyleShortcut = newShortcut
+            }
+            stopShortcutRecording()
+            return nil
+        }
+    }
+
+    private func stopShortcutRecording() {
+        if let monitor = shortcutMonitor {
+            NSEvent.removeMonitor(monitor)
+            shortcutMonitor = nil
+        }
+        activeRecorder = nil
+        shortcutHint = nil
+        controller.setShortcutRecording(false)
     }
 
     private func permissionRow(

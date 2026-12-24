@@ -36,6 +36,7 @@ final class FloatingHUDController {
 
     func showProcessing(_ phase: DictationPhase, labelOverride: String? = nil) {
         hideTask?.cancel()
+        state.toast = nil
         state.isWarning = false
         state.processingLabelOverride = labelOverride
         state.successSubtitle = nil
@@ -45,6 +46,7 @@ final class FloatingHUDController {
 
     func showSuccess(_ message: String, subtitle: String? = nil, isWarning: Bool = false) {
         hideTask?.cancel()
+        state.toast = nil
         state.isWarning = isWarning
         state.successSubtitle = subtitle
         state.phase = .success(message)
@@ -54,6 +56,7 @@ final class FloatingHUDController {
 
     func showError(_ message: String) {
         hideTask?.cancel()
+        state.toast = nil
         state.isWarning = false
         state.successSubtitle = nil
         state.phase = .error(message)
@@ -61,8 +64,26 @@ final class FloatingHUDController {
         scheduleHide(after: 3.2)
     }
 
+    func showToast(
+        icon: String,
+        title: String,
+        subtitle: String? = nil,
+        tint: Color = .accentColor,
+        duration: TimeInterval = 1.4
+    ) {
+        hideTask?.cancel()
+        state.isWarning = false
+        state.processingLabelOverride = nil
+        state.successSubtitle = nil
+        state.phase = .idle
+        state.toast = HUDToast(icon: icon, title: title, subtitle: subtitle, tint: tint)
+        presentPanel()
+        scheduleHide(after: duration)
+    }
+
     func hide() {
         hideTask?.cancel()
+        state.toast = nil
         state.phase = .idle
         panel?.orderOut(nil)
     }

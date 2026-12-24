@@ -8,6 +8,9 @@ final class GlobalHotkeyManager {
 
     private var hotkey: HotkeyOption = .rightOption
     private var triggerMode: TriggerMode = .hold
+    private var cycleProviderShortcut: KeyShortcut = .defaultCycleProvider
+    private var cycleStyleShortcut: KeyShortcut = .defaultCycleStyle
+    var isRecordingShortcut = false
 
     private var isHoldActive = false
     private var modifierPressed = false
@@ -19,14 +22,20 @@ final class GlobalHotkeyManager {
     var onStop: (() -> Void)?
     var onToggle: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onCycleProvider: (() -> Void)?
+    var onCycleStyle: (() -> Void)?
 
     func configure(
         hotkey: HotkeyOption,
         triggerMode: TriggerMode,
+        cycleProviderShortcut: KeyShortcut,
+        cycleStyleShortcut: KeyShortcut,
         isSessionActive: @escaping () -> Bool
     ) {
         self.hotkey = hotkey
         self.triggerMode = triggerMode
+        self.cycleProviderShortcut = cycleProviderShortcut
+        self.cycleStyleShortcut = cycleStyleShortcut
         self.isSessionActiveProvider = isSessionActive
         resetState()
         restartMonitors()
@@ -73,7 +82,8 @@ final class GlobalHotkeyManager {
             let flags = event.modifierFlags
             let isRepeat = event.type == .keyDown ? event.isARepeat : false
             Task { @MainActor [weak self] in
-                self?.handleEvent(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat)
+                guard let self, !self.isRecordingShortcut else { return }
+                self.handleEvent(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat)
             }
         }
 
@@ -81,12 +91,32 @@ final class GlobalHotkeyManager {
             if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == TextInjector.syntheticEventTag {
                 return event
             }
+            guard let self else { return event }
+            if self.isRecordingShortcut {
+                return event
+            }
             let type = event.type
             let keyCode = event.keyCode
             let flags = event.modifierFlags
             let isRepeat = event.type == .keyDown ? event.isARepeat : false
+
+            // Consume quick-switch shortcuts locally so macOS does not emit an error beep
+            if type == .keyDown && !isRepeat {
+                if self.matches(self.cycleProviderShortcut, keyCode: keyCode, flags: flags) {
+                    self.cancelModifierHoldForShortcut()
+                    self.onCycleProvider?()
+                    return nil
+                }
+                if self.matches(self.cycleStyleShortcut, keyCode: keyCode, flags: flags) {
+                    self.cancelModifierHoldForShortcut()
+                    self.onCycleStyle?()
+                    return nil
+                }
+            }
+
             Task { @MainActor [weak self] in
-                self?.handleEvent(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat)
+                guard let self, !self.isRecordingShortcut else { return }
+                self.handleEvent(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat)
             }
             return event
         }
@@ -98,6 +128,10 @@ final class GlobalHotkeyManager {
         flags: NSEvent.ModifierFlags,
         isRepeat: Bool
     ) {
+        if isRecordingShortcut {
+            return
+        }
+
         // Escape cancels an active recording session
         if type == .keyDown && keyCode == 53 && !isRepeat {
             if isSessionActiveProvider?() == true || isHoldActive {
@@ -108,10 +142,46 @@ final class GlobalHotkeyManager {
             return
         }
 
+        if type == .keyDown && !isRepeat {
+            if matches(cycleProviderShortcut, keyCode: keyCode, flags: flags) {
+                cancelModifierHoldForShortcut()
+                onCycleProvider?()
+                return
+            }
+            if matches(cycleStyleShortcut, keyCode: keyCode, flags: flags) {
+                cancelModifierHoldForShortcut()
+                onCycleStyle?()
+                return
+            }
+        }
+
         if hotkey.isModifierOnly {
             handleModifierOnlyEvent(type: type, keyCode: keyCode, flags: flags)
         } else {
             handleComboEvent(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat)
+        }
+    }
+
+    private func matches(_ shortcut: KeyShortcut, keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        guard shortcut.isEnabled, shortcut.hasModifier, keyCode == shortcut.keyCode else {
+            return false
+        }
+        let relevant = flags.intersection([.command, .option, .control, .shift])
+        var expected: NSEvent.ModifierFlags = []
+        if shortcut.command { expected.insert(.command) }
+        if shortcut.option { expected.insert(.option) }
+        if shortcut.control { expected.insert(.control) }
+        if shortcut.shift { expected.insert(.shift) }
+        return relevant == expected
+    }
+
+    private func cancelModifierHoldForShortcut() {
+        if modifierPressed {
+            interruptedByOtherKey = true
+            modifierPressed = false
+        }
+        if isHoldActive {
+            isHoldActive = false
         }
     }
 

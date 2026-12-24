@@ -10,7 +10,10 @@ final class AppController: ObservableObject {
     @Published var settings: AppSettings {
         didSet {
             settingsStore.save(settings)
-            if oldValue.hotkey != settings.hotkey || oldValue.triggerMode != settings.triggerMode {
+            if oldValue.hotkey != settings.hotkey
+                || oldValue.triggerMode != settings.triggerMode
+                || oldValue.cycleProviderShortcut != settings.cycleProviderShortcut
+                || oldValue.cycleStyleShortcut != settings.cycleStyleShortcut {
                 reconfigureHotkey()
             }
         }
@@ -61,6 +64,12 @@ final class AppController: ObservableObject {
         }
         hotkeyManager.onCancel = { [weak self] in
             self?.cancelActiveRecording()
+        }
+        hotkeyManager.onCycleProvider = { [weak self] in
+            self?.cycleProvider()
+        }
+        hotkeyManager.onCycleStyle = { [weak self] in
+            self?.cycleCleanupStyle()
         }
     }
 
@@ -202,6 +211,45 @@ final class AppController: ObservableObject {
         settings.enableAICleanup = (style != .raw)
     }
 
+    func setShortcutRecording(_ active: Bool) {
+        hotkeyManager.isRecordingShortcut = active
+    }
+
+    func cycleProvider() {
+        guard !audioRecorder.isRecording, !phase.isProcessing else { return }
+        let next = settings.cycleToNextProvider(availableProviders: configuredProviders)
+        let subtitle: String
+        switch next {
+        case .gemini:
+            subtitle = settings.effectiveGeminiModel()
+        case .groq:
+            subtitle = settings.isCleanupActive
+                ? "\(settings.effectiveGroqSTTModel()) → \(settings.effectiveGroqCleanupModel())"
+                : settings.effectiveGroqSTTModel()
+        case .openai:
+            subtitle = settings.isCleanupActive
+                ? "\(settings.effectiveOpenAISTTModel()) → \(settings.effectiveOpenAICleanupModel())"
+                : settings.effectiveOpenAISTTModel()
+        }
+        hudController.showToast(
+            icon: "cpu",
+            title: "AI 엔진: \(next.displayName)",
+            subtitle: subtitle,
+            tint: .blue
+        )
+    }
+
+    func cycleCleanupStyle() {
+        guard !audioRecorder.isRecording, !phase.isProcessing else { return }
+        let next = settings.cycleToNextCleanupStyle()
+        hudController.showToast(
+            icon: next.iconName,
+            title: "변환 모드: \(next.displayName)",
+            subtitle: next.description,
+            tint: .purple
+        )
+    }
+
     func toggleRecordingFromMenu() {
         if audioRecorder.isRecording {
             stopRecordingAndProcess()
@@ -215,6 +263,8 @@ final class AppController: ObservableObject {
         hotkeyManager.configure(
             hotkey: settings.hotkey,
             triggerMode: settings.triggerMode,
+            cycleProviderShortcut: settings.cycleProviderShortcut,
+            cycleStyleShortcut: settings.cycleStyleShortcut,
             isSessionActive: { [weak self] in
                 self?.audioRecorder.isRecording ?? false
             }

@@ -56,6 +56,150 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 }
 
+public struct KeyShortcut: Codable, Sendable, Equatable {
+    public var keyCode: UInt16
+    public var command: Bool
+    public var option: Bool
+    public var control: Bool
+    public var shift: Bool
+    public var isEnabled: Bool
+
+    public init(
+        keyCode: UInt16,
+        command: Bool = false,
+        option: Bool = false,
+        control: Bool = false,
+        shift: Bool = false,
+        isEnabled: Bool = true
+    ) {
+        self.keyCode = keyCode
+        self.command = command
+        self.option = option
+        self.control = control
+        self.shift = shift
+        self.isEnabled = isEnabled
+    }
+
+    public static let defaultCycleProvider = KeyShortcut(
+        keyCode: 0, // A
+        command: false,
+        option: true,
+        control: true,
+        shift: false,
+        isEnabled: true
+    )
+
+    public static let defaultCycleStyle = KeyShortcut(
+        keyCode: 1, // S
+        command: false,
+        option: true,
+        control: true,
+        shift: false,
+        isEnabled: true
+    )
+
+    public var hasModifier: Bool {
+        command || option || control || shift
+    }
+
+    public var keyComboString: String {
+        var result = ""
+        if control { result += "⌃" }
+        if option { result += "⌥" }
+        if shift { result += "⇧" }
+        if command { result += "⌘" }
+        result += Self.keyLabel(for: keyCode)
+        return result
+    }
+
+    public var displayString: String {
+        isEnabled ? keyComboString : "꺼짐"
+    }
+
+    public func matchesKeyCombo(_ other: KeyShortcut) -> Bool {
+        keyCode == other.keyCode
+            && command == other.command
+            && option == other.option
+            && control == other.control
+            && shift == other.shift
+    }
+
+    public static func keyLabel(for keyCode: UInt16) -> String {
+        switch keyCode {
+        case 0: return "A"
+        case 1: return "S"
+        case 2: return "D"
+        case 3: return "F"
+        case 4: return "H"
+        case 5: return "G"
+        case 6: return "Z"
+        case 7: return "X"
+        case 8: return "C"
+        case 9: return "V"
+        case 11: return "B"
+        case 12: return "Q"
+        case 13: return "W"
+        case 14: return "E"
+        case 15: return "R"
+        case 16: return "Y"
+        case 17: return "T"
+        case 18: return "1"
+        case 19: return "2"
+        case 20: return "3"
+        case 21: return "4"
+        case 22: return "6"
+        case 23: return "5"
+        case 24: return "="
+        case 25: return "9"
+        case 26: return "7"
+        case 27: return "-"
+        case 28: return "8"
+        case 29: return "0"
+        case 30: return "]"
+        case 31: return "O"
+        case 32: return "U"
+        case 33: return "["
+        case 34: return "I"
+        case 35: return "P"
+        case 36: return "↩"
+        case 37: return "L"
+        case 38: return "J"
+        case 39: return "'"
+        case 40: return "K"
+        case 41: return ";"
+        case 42: return "\\"
+        case 43: return ","
+        case 44: return "/"
+        case 45: return "N"
+        case 46: return "M"
+        case 47: return "."
+        case 48: return "⇥"
+        case 49: return "Space"
+        case 50: return "`"
+        case 51: return "⌫"
+        case 53: return "Esc"
+        case 96: return "F5"
+        case 97: return "F6"
+        case 98: return "F7"
+        case 99: return "F3"
+        case 100: return "F8"
+        case 101: return "F9"
+        case 103: return "F11"
+        case 109: return "F10"
+        case 111: return "F12"
+        case 117: return "⌦"
+        case 118: return "F4"
+        case 120: return "F2"
+        case 122: return "F1"
+        case 123: return "←"
+        case 124: return "→"
+        case 125: return "↓"
+        case 126: return "↑"
+        default: return "Key(\(keyCode))"
+        }
+    }
+}
+
 public enum HotkeyOption: String, CaseIterable, Codable, Sendable, Identifiable {
     case rightOption
     case rightCommand
@@ -223,6 +367,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var provider: AIProvider
     public var hotkey: HotkeyOption
     public var triggerMode: TriggerMode
+    public var cycleProviderShortcut: KeyShortcut
+    public var cycleStyleShortcut: KeyShortcut
     public var languageHint: LanguageHint
     public var enableAICleanup: Bool
     public var cleanupStyle: CleanupStyle
@@ -246,6 +392,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         provider: AIProvider = .gemini,
         hotkey: HotkeyOption = .rightOption,
         triggerMode: TriggerMode = .hold,
+        cycleProviderShortcut: KeyShortcut = .defaultCycleProvider,
+        cycleStyleShortcut: KeyShortcut = .defaultCycleStyle,
         languageHint: LanguageHint = .auto,
         enableAICleanup: Bool = true,
         cleanupStyle: CleanupStyle = .polish,
@@ -268,6 +416,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.provider = provider
         self.hotkey = hotkey
         self.triggerMode = triggerMode
+        self.cycleProviderShortcut = cycleProviderShortcut
+        self.cycleStyleShortcut = cycleStyleShortcut
         self.languageHint = languageHint
         self.enableAICleanup = enableAICleanup
         self.cleanupStyle = cleanupStyle
@@ -295,6 +445,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.provider = try container.decodeIfPresent(AIProvider.self, forKey: .provider) ?? defaults.provider
         self.hotkey = try container.decodeIfPresent(HotkeyOption.self, forKey: .hotkey) ?? defaults.hotkey
         self.triggerMode = try container.decodeIfPresent(TriggerMode.self, forKey: .triggerMode) ?? defaults.triggerMode
+        self.cycleProviderShortcut = try container.decodeIfPresent(KeyShortcut.self, forKey: .cycleProviderShortcut) ?? defaults.cycleProviderShortcut
+        self.cycleStyleShortcut = try container.decodeIfPresent(KeyShortcut.self, forKey: .cycleStyleShortcut) ?? defaults.cycleStyleShortcut
         self.languageHint = try container.decodeIfPresent(LanguageHint.self, forKey: .languageHint) ?? defaults.languageHint
         let decodedEnableCleanup = try container.decodeIfPresent(Bool.self, forKey: .enableAICleanup) ?? defaults.enableAICleanup
         self.enableAICleanup = decodedEnableCleanup
@@ -351,6 +503,33 @@ public struct AppSettings: Codable, Sendable, Equatable {
 
     public mutating func swapFallbackOrder() {
         fallbackProviders = Array(resolvedFallbackOrder().reversed())
+    }
+
+    @discardableResult
+    public mutating func cycleToNextProvider(availableProviders: [AIProvider]) -> AIProvider {
+        let pool = availableProviders.isEmpty ? AIProvider.allCases : availableProviders
+        let next: AIProvider
+        if let index = pool.firstIndex(of: provider) {
+            next = pool[(index + 1) % pool.count]
+        } else {
+            next = pool[0]
+        }
+        provider = next
+        return next
+    }
+
+    @discardableResult
+    public mutating func cycleToNextCleanupStyle() -> CleanupStyle {
+        let all = CleanupStyle.allCases
+        let next: CleanupStyle
+        if let index = all.firstIndex(of: cleanupStyle) {
+            next = all[(index + 1) % all.count]
+        } else {
+            next = .polish
+        }
+        cleanupStyle = next
+        enableAICleanup = (next != .raw)
+        return next
     }
 
     public mutating func resetModelsToDefaults(for provider: AIProvider) {

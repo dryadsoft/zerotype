@@ -1177,6 +1177,51 @@ final class ProviderClientTests: XCTestCase {
         XCTAssertEqual(second.modelName, "gpt-transcribe")
         XCTAssertEqual(trace.models, ["gpt-transcribe"])
     }
+
+    func testKeyShortcutFormattingAndBackwardCompatibleSettings() throws {
+        XCTAssertEqual(KeyShortcut.defaultCycleProvider.displayString, "⌃⌥A")
+        XCTAssertEqual(KeyShortcut.defaultCycleStyle.displayString, "⌃⌥S")
+
+        let custom = KeyShortcut(keyCode: 18, command: true, option: false, control: false, shift: true, isEnabled: true)
+        XCTAssertEqual(custom.displayString, "⇧⌘1")
+
+        let disabled = KeyShortcut(keyCode: 0, command: false, option: true, control: true, shift: false, isEnabled: false)
+        XCTAssertEqual(disabled.displayString, "꺼짐")
+        XCTAssertTrue(disabled.matchesKeyCombo(.defaultCycleProvider))
+
+        let legacyJSON = #"{"provider":"gemini","hotkey":"rightOption"}"#
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.cycleProviderShortcut, .defaultCycleProvider)
+        XCTAssertEqual(decoded.cycleStyleShortcut, .defaultCycleStyle)
+        XCTAssertTrue(decoded.cycleProviderShortcut.isEnabled)
+        XCTAssertTrue(decoded.cycleStyleShortcut.isEnabled)
+
+        var updated = decoded
+        updated.cycleProviderShortcut = disabled
+        updated.cycleStyleShortcut = custom
+        let roundTripped = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(updated))
+        XCTAssertFalse(roundTripped.cycleProviderShortcut.isEnabled)
+        XCTAssertEqual(roundTripped.cycleStyleShortcut, custom)
+    }
+
+    func testCycleProviderAndCleanupStyleHelpers() {
+        var settings = AppSettings(provider: .gemini, enableAICleanup: true, cleanupStyle: .polish)
+
+        XCTAssertEqual(settings.cycleToNextProvider(availableProviders: [.gemini, .groq]), .groq)
+        XCTAssertEqual(settings.cycleToNextProvider(availableProviders: [.gemini, .groq]), .gemini)
+        XCTAssertEqual(settings.cycleToNextProvider(availableProviders: []), .openai)
+        XCTAssertEqual(settings.cycleToNextProvider(availableProviders: []), .groq)
+
+        XCTAssertEqual(settings.cycleToNextCleanupStyle(), .summarize)
+        XCTAssertTrue(settings.enableAICleanup)
+        XCTAssertEqual(settings.cycleToNextCleanupStyle(), .aiPrompt)
+        XCTAssertEqual(settings.cycleToNextCleanupStyle(), .formal)
+        XCTAssertEqual(settings.cycleToNextCleanupStyle(), .minimal)
+        XCTAssertEqual(settings.cycleToNextCleanupStyle(), .raw)
+        XCTAssertFalse(settings.enableAICleanup)
+        XCTAssertEqual(settings.cycleToNextCleanupStyle(), .polish)
+        XCTAssertTrue(settings.enableAICleanup)
+    }
 }
 
 private final class InMemorySecretStore: SecretStoring, @unchecked Sendable {

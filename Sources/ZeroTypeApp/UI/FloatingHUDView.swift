@@ -1,6 +1,13 @@
 import SwiftUI
 import ZeroTypeCore
 
+struct HUDToast: Equatable {
+    let icon: String
+    let title: String
+    let subtitle: String?
+    let tint: Color
+}
+
 @MainActor
 final class FloatingHUDState: ObservableObject {
     @Published var phase: DictationPhase = .idle
@@ -10,6 +17,7 @@ final class FloatingHUDState: ObservableObject {
     @Published var isEditMode: Bool = false
     @Published var processingLabelOverride: String?
     @Published var successSubtitle: String?
+    @Published var toast: HUDToast?
 
     func resetLevels() {
         levels = Array(repeating: 0.08, count: 14)
@@ -18,6 +26,7 @@ final class FloatingHUDState: ObservableObject {
         isEditMode = false
         processingLabelOverride = nil
         successSubtitle = nil
+        toast = nil
     }
 
     func pushLevel(_ value: Float, elapsed: TimeInterval) {
@@ -51,10 +60,28 @@ struct FloatingHUDView: View {
         .shadow(color: .black.opacity(0.28), radius: 18, x: 0, y: 8)
         .padding(16)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: state.phase)
+        .animation(.spring(response: 0.25, dampingFraction: 0.85), value: state.toast)
     }
 
     @ViewBuilder
     private var content: some View {
+        if let toast = state.toast {
+            Image(systemName: toast.icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(toast.tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(toast.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if let subtitle = toast.subtitle, !subtitle.isEmpty {
+                    Text(truncated(subtitle, limit: 54))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } else {
         switch state.phase {
         case .idle:
             EmptyView()
@@ -129,9 +156,13 @@ struct FloatingHUDView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(2)
         }
+        }
     }
 
     private var borderColor: Color {
+        if let toast = state.toast {
+            return toast.tint.opacity(0.45)
+        }
         switch state.phase {
         case .recording:
             return (state.isEditMode ? Color.purple : Color.red).opacity(0.45)

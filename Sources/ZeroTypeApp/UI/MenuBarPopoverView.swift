@@ -50,7 +50,16 @@ struct MenuBarPopoverView: View {
                 let providerBadgeText = (controller.settings.enableProviderFailover && extraCount > 0)
                     ? "\(controller.settings.provider.displayName) +\(extraCount)"
                     : controller.settings.provider.displayName
-                badge(providerBadgeText)
+                let providerHint = controller.settings.cycleProviderShortcut.isEnabled
+                    ? "클릭 또는 \(controller.settings.cycleProviderShortcut.keyComboString)로 AI 제공자 전환"
+                    : "클릭하여 AI 제공자 전환"
+                Button {
+                    controller.cycleProvider()
+                } label: {
+                    badge(providerBadgeText)
+                }
+                .buttonStyle(.plain)
+                .help(providerHint)
                 badge(controller.settings.hotkey.shortBadge)
             }
         }
@@ -98,6 +107,14 @@ struct MenuBarPopoverView: View {
                     }
                     .buttonStyle(.plain)
                     .help(style.description)
+                }
+            }
+            if controller.settings.cycleStyleShortcut.isEnabled {
+                HStack {
+                    Spacer()
+                    Text("변환 모드 순환: \(controller.settings.cycleStyleShortcut.keyComboString)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
                 }
             }
         }
