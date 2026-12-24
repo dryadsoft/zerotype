@@ -313,12 +313,35 @@ final class IOSAppController: ObservableObject {
                     }
                 )
 
-                if result.provider == .gemini,
-                   let resolvedModel = result.modelName,
-                   !resolvedModel.isEmpty,
-                   self.settings.effectiveGeminiModel() == currentSettings.effectiveGeminiModel(),
-                   self.settings.effectiveGeminiModel().lowercased() != resolvedModel.lowercased() {
-                    self.settings.geminiModel = resolvedModel
+                if let resolvedModel = result.modelName, !resolvedModel.isEmpty {
+                    let usedCleanupStage = (mode == .edit || currentSettings.isCleanupActive)
+                    switch result.provider {
+                    case .gemini:
+                        if self.settings.effectiveGeminiModel() == currentSettings.effectiveGeminiModel(),
+                           self.settings.effectiveGeminiModel().lowercased() != resolvedModel.lowercased() {
+                            self.settings.geminiModel = resolvedModel
+                        }
+                    case .openai:
+                        if usedCleanupStage {
+                            if self.settings.effectiveOpenAICleanupModel() == currentSettings.effectiveOpenAICleanupModel(),
+                               self.settings.effectiveOpenAICleanupModel().lowercased() != resolvedModel.lowercased() {
+                                self.settings.openAICleanupModel = resolvedModel
+                            }
+                        } else if self.settings.effectiveOpenAISTTModel() == currentSettings.effectiveOpenAISTTModel(),
+                                  self.settings.effectiveOpenAISTTModel().lowercased() != resolvedModel.lowercased() {
+                            self.settings.openAISTTModel = resolvedModel
+                        }
+                    case .groq:
+                        if usedCleanupStage {
+                            if self.settings.effectiveGroqCleanupModel() == currentSettings.effectiveGroqCleanupModel(),
+                               self.settings.effectiveGroqCleanupModel().lowercased() != resolvedModel.lowercased() {
+                                self.settings.groqCleanupModel = resolvedModel
+                            }
+                        } else if self.settings.effectiveGroqSTTModel() == currentSettings.effectiveGroqSTTModel(),
+                                  self.settings.effectiveGroqSTTModel().lowercased() != resolvedModel.lowercased() {
+                            self.settings.groqSTTModel = resolvedModel
+                        }
+                    }
                 }
 
                 let entry = DictationEntry(

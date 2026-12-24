@@ -385,13 +385,98 @@ enum HTTPClientHelper {
     }
 }
 
-struct OpenAICompatiblePipeline: Sendable {
+final class OpenAICompatiblePipeline: @unchecked Sendable {
     let provider: AIProvider
     let transcriptionsURL: URL
     let chatCompletionsURL: URL
     let modelsURL: URL
     let transcriptionResponseFormat: String?
     let session: URLSession
+
+    private let cacheLock = NSLock()
+    private var resolvedChatModelAliases: [String: String] = [:]
+    private var resolvedSTTModelAliases: [String: String] = [:]
+    private var reasoningParamUnsupportedModels: Set<String> = []
+
+    init(
+        provider: AIProvider,
+        transcriptionsURL: URL,
+        chatCompletionsURL: URL,
+        modelsURL: URL,
+        transcriptionResponseFormat: String?,
+        session: URLSession
+    ) {
+        self.provider = provider
+        self.transcriptionsURL = transcriptionsURL
+        self.chatCompletionsURL = chatCompletionsURL
+        self.modelsURL = modelsURL
+        self.transcriptionResponseFormat = transcriptionResponseFormat
+        self.session = session
+    }
+
+    static func isOpenAIReasoningModel(_ model: String) -> Bool {
+        let lower = model.lowercased()
+        return lower.hasPrefix("gpt-5")
+            || lower.hasPrefix("o1")
+            || lower.hasPrefix("o3")
+            || lower.hasPrefix("o4")
+    }
+
+    private func cachedResolvedChatModel(for configuredModel: String) -> String? {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return resolvedChatModelAliases[key]
+    }
+
+    private func cacheResolvedChatModel(_ resolvedModel: String, for configuredModel: String) {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resolvedChatModelAliases[key] = resolvedModel
+    }
+
+    private func clearResolvedChatModel(for configuredModel: String) {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resolvedChatModelAliases.removeValue(forKey: key)
+    }
+
+    private func cachedResolvedSTTModel(for configuredModel: String) -> String? {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return resolvedSTTModelAliases[key]
+    }
+
+    private func cacheResolvedSTTModel(_ resolvedModel: String, for configuredModel: String) {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resolvedSTTModelAliases[key] = resolvedModel
+    }
+
+    private func clearResolvedSTTModel(for configuredModel: String) {
+        let key = configuredModel.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        resolvedSTTModelAliases.removeValue(forKey: key)
+    }
+
+    private func isReasoningParamUnsupported(_ model: String) -> Bool {
+        let key = model.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return reasoningParamUnsupportedModels.contains(key)
+    }
+
+    private func markReasoningParamUnsupported(_ model: String) {
+        let key = model.lowercased()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        reasoningParamUnsupportedModels.insert(key)
+    }
 
     func processAudio(
         wavData: Data,
@@ -403,7 +488,7 @@ struct OpenAICompatiblePipeline: Sendable {
         onStage: @Sendable (DictationPhase) -> Void
     ) async throws -> DictationResult {
         onStage(.transcribing)
-        let rawTranscript = try await transcribe(
+        let transcription = try await transcribeWithFallback(
             wavData: wavData,
             model: sttModel,
             languageHint: settings.languageHint,
@@ -411,7 +496,7 @@ struct OpenAICompatiblePipeline: Sendable {
             apiKey: apiKey
         )
 
-        let trimmedRaw = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRaw = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedRaw.isEmpty else {
             throw DictationError.emptySpeech
         }
@@ -439,7 +524,7 @@ struct OpenAICompatiblePipeline: Sendable {
                 rawTranscript: trimmedRaw,
                 polishedText: trimmedRaw,
                 provider: provider,
-                modelName: sttModel
+                modelName: transcription.usedModel
             )
         }
 
@@ -466,6 +551,7 @@ struct OpenAICompatiblePipeline: Sendable {
     ) async throws {
         let rawIDs = try await fetchModelIDs(apiKey: apiKey)
         if enableCleanup, !rawIDs.isEmpty, !rawIDs.contains(cleanupModel) {
+            clearResolvedChatModel(for: cleanupModel)
             let suggestions = Self.rankChatModels(from: rawIDs, provider: provider).prefix(3)
             let hint = suggestions.isEmpty ? "" : " 추천 모델: \(suggestions.joined(separator: ", "))"
             throw DictationError.httpError(
@@ -541,6 +627,58 @@ struct OpenAICompatiblePipeline: Sendable {
             let rp = priority(rhs)
             if lp.0 != rp.0 { return lp.0 > rp.0 }
             return lp.1 < rp.1
+        }
+    }
+
+    private func transcribeWithFallback(
+        wavData: Data,
+        model: String,
+        languageHint: LanguageHint,
+        personalDictionary: String,
+        apiKey: String
+    ) async throws -> (text: String, usedModel: String) {
+        let activeModel = cachedResolvedSTTModel(for: model) ?? model
+        do {
+            let text = try await transcribe(
+                wavData: wavData,
+                model: activeModel,
+                languageHint: languageHint,
+                personalDictionary: personalDictionary,
+                apiKey: apiKey
+            )
+            return (text, activeModel)
+        } catch let primaryError as DictationError {
+            guard Self.isRetiredModelError(primaryError) else {
+                throw primaryError
+            }
+            clearResolvedSTTModel(for: model)
+
+            let fallbackList: [String]
+            switch provider {
+            case .openai:
+                fallbackList = ["gpt-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"]
+            case .groq:
+                fallbackList = ["whisper-large-v3", "whisper-large-v3-turbo"]
+            case .gemini:
+                fallbackList = []
+            }
+
+            let excluded = Set([model.lowercased(), activeModel.lowercased()])
+            let candidates = fallbackList.filter { !excluded.contains($0.lowercased()) }
+
+            for candidate in candidates {
+                if let text = try? await transcribe(
+                    wavData: wavData,
+                    model: candidate,
+                    languageHint: languageHint,
+                    personalDictionary: personalDictionary,
+                    apiKey: apiKey
+                ) {
+                    cacheResolvedSTTModel(candidate, for: model)
+                    return (text, candidate)
+                }
+            }
+            throw primaryError
         }
     }
 
@@ -662,21 +800,24 @@ struct OpenAICompatiblePipeline: Sendable {
         apiKey: String,
         parseErrorLabel: String
     ) async throws -> (content: String, usedModel: String) {
+        let activeModel = cachedResolvedChatModel(for: preferredModel) ?? preferredModel
         do {
             let content = try await runChatCompletion(
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt,
-                model: preferredModel,
+                model: activeModel,
                 apiKey: apiKey,
                 parseErrorLabel: parseErrorLabel
             )
-            return (content, preferredModel)
+            return (content, activeModel)
         } catch let primaryError as DictationError {
             guard Self.isRetiredModelError(primaryError) else {
                 throw primaryError
             }
+            clearResolvedChatModel(for: preferredModel)
+            let excluded = Set([preferredModel.lowercased(), activeModel.lowercased()])
             let candidates = (try? await listChatModels(apiKey: apiKey))?
-                .filter { $0.lowercased() != preferredModel.lowercased() }
+                .filter { !excluded.contains($0.lowercased()) }
                 .prefix(3) ?? []
 
             for candidate in candidates {
@@ -687,6 +828,7 @@ struct OpenAICompatiblePipeline: Sendable {
                     apiKey: apiKey,
                     parseErrorLabel: parseErrorLabel
                 ) {
+                    cacheResolvedChatModel(candidate, for: preferredModel)
                     return (content, candidate)
                 }
             }
@@ -699,12 +841,27 @@ struct OpenAICompatiblePipeline: Sendable {
         if statusCode == 404 { return true }
         if statusCode == 400 {
             let lower = message.lowercased()
+            if lower.contains("reasoning_effort") || lower.contains("temperature") {
+                return false
+            }
             return lower.contains("decommission")
                 || lower.contains("model_not_found")
                 || lower.contains("does not exist")
                 || lower.contains("not supported")
         }
         return false
+    }
+
+    private static func isReasoningParameterError(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        let isModelGone = lower.contains("decommission")
+            || lower.contains("model_not_found")
+            || lower.contains("does not exist")
+        guard !isModelGone else { return false }
+        return lower.contains("reasoning")
+            || lower.contains("temperature")
+            || lower.contains("unsupported")
+            || lower.contains("not supported")
     }
 
     private func runChatCompletion(
@@ -714,13 +871,70 @@ struct OpenAICompatiblePipeline: Sendable {
         apiKey: String,
         parseErrorLabel: String
     ) async throws -> String {
+        let isOpenAIReasoning = (provider == .openai && Self.isOpenAIReasoningModel(model))
+        let isGroqGPTOSS = (provider == .groq && model.lowercased().contains("gpt-oss"))
+        let allowReasoningParam = !isReasoningParamUnsupported(model)
+
+        let temperature: Double?
+        let reasoningEffort: String?
+        if isOpenAIReasoning {
+            temperature = nil
+            reasoningEffort = allowReasoningParam
+                ? (model.lowercased().hasPrefix("gpt-5") ? "minimal" : "low")
+                : nil
+        } else if isGroqGPTOSS {
+            temperature = 0.0
+            reasoningEffort = allowReasoningParam ? "low" : nil
+        } else {
+            temperature = 0.0
+            reasoningEffort = nil
+        }
+
+        do {
+            return try await performChatCompletion(
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                model: model,
+                temperature: temperature,
+                reasoningEffort: reasoningEffort,
+                apiKey: apiKey,
+                parseErrorLabel: parseErrorLabel
+            )
+        } catch let error as DictationError {
+            guard case .httpError(statusCode: 400, let message) = error,
+                  reasoningEffort != nil,
+                  Self.isReasoningParameterError(message) else {
+                throw error
+            }
+            markReasoningParamUnsupported(model)
+            return try await performChatCompletion(
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                model: model,
+                temperature: isOpenAIReasoning ? nil : 0.0,
+                reasoningEffort: nil,
+                apiKey: apiKey,
+                parseErrorLabel: parseErrorLabel
+            )
+        }
+    }
+
+    private func performChatCompletion(
+        systemPrompt: String,
+        userPrompt: String,
+        model: String,
+        temperature: Double?,
+        reasoningEffort: String?,
+        apiKey: String,
+        parseErrorLabel: String
+    ) async throws -> String {
         struct ChatMessage: Encodable {
             let role: String
             let content: String
         }
         struct ChatRequest: Encodable {
             let model: String
-            let temperature: Double
+            let temperature: Double?
             let reasoningEffort: String?
             let messages: [ChatMessage]
 
@@ -732,10 +946,9 @@ struct OpenAICompatiblePipeline: Sendable {
             }
         }
 
-        let reasoningEffort = (provider == .groq && model.lowercased().contains("gpt-oss")) ? "low" : nil
         let payload = ChatRequest(
             model: model,
-            temperature: 0.0,
+            temperature: temperature,
             reasoningEffort: reasoningEffort,
             messages: [
                 ChatMessage(role: "system", content: systemPrompt),

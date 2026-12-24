@@ -366,16 +366,55 @@ final class AppController: ObservableObject {
                     "Dictation succeeded provider=\(result.provider.displayName, privacy: .public) model=\(result.modelName ?? "unknown", privacy: .public) elapsedMs=\(elapsedMs)"
                 )
 
-                if result.provider == .gemini,
-                   let resolvedModel = result.modelName,
-                   !resolvedModel.isEmpty,
-                   self.settings.effectiveGeminiModel() == currentSettings.effectiveGeminiModel(),
-                   self.settings.effectiveGeminiModel().lowercased() != resolvedModel.lowercased() {
-                    let previousModel = self.settings.effectiveGeminiModel()
-                    self.settings.geminiModel = resolvedModel
-                    Self.logger.info(
-                        "Auto-updated Gemini model setting \(previousModel, privacy: .public) -> \(resolvedModel, privacy: .public)"
-                    )
+                if let resolvedModel = result.modelName, !resolvedModel.isEmpty {
+                    let usedCleanupStage = (selectedText != nil || currentSettings.isCleanupActive)
+                    switch result.provider {
+                    case .gemini:
+                        if self.settings.effectiveGeminiModel() == currentSettings.effectiveGeminiModel(),
+                           self.settings.effectiveGeminiModel().lowercased() != resolvedModel.lowercased() {
+                            let previousModel = self.settings.effectiveGeminiModel()
+                            self.settings.geminiModel = resolvedModel
+                            Self.logger.info(
+                                "Auto-updated Gemini model setting \(previousModel, privacy: .public) -> \(resolvedModel, privacy: .public)"
+                            )
+                        }
+                    case .openai:
+                        if usedCleanupStage {
+                            if self.settings.effectiveOpenAICleanupModel() == currentSettings.effectiveOpenAICleanupModel(),
+                               self.settings.effectiveOpenAICleanupModel().lowercased() != resolvedModel.lowercased() {
+                                let previousModel = self.settings.effectiveOpenAICleanupModel()
+                                self.settings.openAICleanupModel = resolvedModel
+                                Self.logger.info(
+                                    "Auto-updated OpenAI cleanup model setting \(previousModel, privacy: .public) -> \(resolvedModel, privacy: .public)"
+                                )
+                            }
+                        } else if self.settings.effectiveOpenAISTTModel() == currentSettings.effectiveOpenAISTTModel(),
+                                  self.settings.effectiveOpenAISTTModel().lowercased() != resolvedModel.lowercased() {
+                            let previousModel = self.settings.effectiveOpenAISTTModel()
+                            self.settings.openAISTTModel = resolvedModel
+                            Self.logger.info(
+                                "Auto-updated OpenAI STT model setting \(previousModel, privacy: .public) -> \(resolvedModel, privacy: .public)"
+                            )
+                        }
+                    case .groq:
+                        if usedCleanupStage {
+                            if self.settings.effectiveGroqCleanupModel() == currentSettings.effectiveGroqCleanupModel(),
+                               self.settings.effectiveGroqCleanupModel().lowercased() != resolvedModel.lowercased() {
+                                let previousModel = self.settings.effectiveGroqCleanupModel()
+                                self.settings.groqCleanupModel = resolvedModel
+                                Self.logger.info(
+                                    "Auto-updated Groq cleanup model setting \(previousModel, privacy: .public) -> \(resolvedModel, privacy: .public)"
+                                )
+                            }
+                        } else if self.settings.effectiveGroqSTTModel() == currentSettings.effectiveGroqSTTModel(),
+                                  self.settings.effectiveGroqSTTModel().lowercased() != resolvedModel.lowercased() {
+                            let previousModel = self.settings.effectiveGroqSTTModel()
+                            self.settings.groqSTTModel = resolvedModel
+                            Self.logger.info(
+                                "Auto-updated Groq STT model setting \(previousModel, privacy: .public) -> \(resolvedModel, privacy: .public)"
+                            )
+                        }
+                    }
                 }
 
                 let entry = DictationEntry(

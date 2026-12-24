@@ -990,6 +990,193 @@ final class ProviderClientTests: XCTestCase {
         XCTAssertEqual(trace.paths.count, 1)
         XCTAssertTrue(trace.paths[0].hasSuffix("/gemini-3.5-flash-lite:generateContent"))
     }
+
+    func testOpenAIReasoningModelOmitsTemperatureAndSetsReasoningEffort() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+
+        let gpt5Settings = AppSettings(provider: .openai, enableAICleanup: true, openAICleanupModel: "gpt-5-mini")
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertNil(json?["temperature"])
+            XCTAssertEqual(json?["reasoning_effort"] as? String, "minimal")
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"gpt-5 ok"}}]}"#.utf8))
+        }
+        let gpt5Result = try await service.processAudio(wavData: Data("WAV".utf8), settings: gpt5Settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(gpt5Result.polishedText, "gpt-5 ok")
+
+        let o4Settings = AppSettings(provider: .openai, enableAICleanup: true, openAICleanupModel: "o4-mini")
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertNil(json?["temperature"])
+            XCTAssertEqual(json?["reasoning_effort"] as? String, "low")
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"o4 ok"}}]}"#.utf8))
+        }
+        let o4Result = try await service.processAudio(wavData: Data("WAV".utf8), settings: o4Settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(o4Result.polishedText, "o4 ok")
+
+        let gpt4oSettings = AppSettings(provider: .openai, enableAICleanup: true, openAICleanupModel: "gpt-4o-mini")
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertEqual(json?["temperature"] as? Double, 0.0)
+            XCTAssertNil(json?["reasoning_effort"])
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"gpt-4o ok"}}]}"#.utf8))
+        }
+        let gpt4oResult = try await service.processAudio(wavData: Data("WAV".utf8), settings: gpt4oSettings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(gpt4oResult.polishedText, "gpt-4o ok")
+    }
+
+    func testOpenAIReasoningParam400FallsBackAndCaches() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .openai, enableAICleanup: true, openAICleanupModel: "gpt-5-mini")
+
+        final class Counter: @unchecked Sendable {
+            var chatCalls = 0
+        }
+        let counter = Counter()
+
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            if request.httpMethod == "GET", request.url?.path.hasSuffix("/models") == true {
+                XCTFail("Should not treat reasoning_effort 400 as a retired model")
+            }
+            counter.chatCalls += 1
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertNil(json?["temperature"])
+            if counter.chatCalls == 1 {
+                XCTAssertEqual(json?["reasoning_effort"] as? String, "minimal")
+                return (
+                    TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 400),
+                    Data(#"{"error":{"message":"Unsupported value: 'reasoning_effort' 'minimal' is not supported"}}"#.utf8)
+                )
+            }
+            XCTAssertNil(json?["reasoning_effort"])
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"fallback ok"}}]}"#.utf8))
+        }
+
+        let first = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(first.polishedText, "fallback ok")
+        XCTAssertEqual(first.modelName, "gpt-5-mini")
+        XCTAssertEqual(counter.chatCalls, 2)
+
+        counter.chatCalls = 0
+        StubURLProtocol.setHandler { request in
+            if request.url?.path.hasSuffix("/audio/transcriptions") == true {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            counter.chatCalls += 1
+            let body = TestHTTPHelpers.readBody(from: request)
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertNil(json?["temperature"])
+            XCTAssertNil(json?["reasoning_effort"])
+            return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"cached ok"}}]}"#.utf8))
+        }
+
+        let second = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(second.polishedText, "cached ok")
+        XCTAssertEqual(counter.chatCalls, 1)
+    }
+
+    func testOpenAIChatFallbackModelIsCachedAcrossCalls() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .openai, enableAICleanup: true, openAICleanupModel: "retired-gpt-model")
+
+        final class TraceBox: @unchecked Sendable {
+            var events: [String] = []
+        }
+        let trace = TraceBox()
+
+        StubURLProtocol.setHandler { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/audio/transcriptions") {
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"테스트"}"#.utf8))
+            }
+            if request.httpMethod == "GET", path.hasSuffix("/models") {
+                trace.events.append("models")
+                let modelsJSON = #"{"data":[{"id":"gpt-4o-mini"},{"id":"gpt-4o"}]}"#
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(modelsJSON.utf8))
+            }
+            if path.hasSuffix("/chat/completions") {
+                let body = TestHTTPHelpers.readBody(from: request)
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                let model = json?["model"] as? String ?? ""
+                trace.events.append("chat:\(model)")
+                if model == "retired-gpt-model" {
+                    return (
+                        TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 404),
+                        Data(#"{"error":{"message":"Model not found"}}"#.utf8)
+                    )
+                }
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"choices":[{"message":{"content":"resolved ok"}}]}"#.utf8))
+            }
+            XCTFail("Unexpected request: \(path)")
+            throw URLError(.badURL)
+        }
+
+        let first = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(first.modelName, "gpt-4o-mini")
+        XCTAssertEqual(trace.events, ["chat:retired-gpt-model", "models", "chat:gpt-4o-mini"])
+
+        trace.events = []
+        let second = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(second.modelName, "gpt-4o-mini")
+        XCTAssertEqual(trace.events, ["chat:gpt-4o-mini"])
+    }
+
+    func testOpenAISTTFallsBackOn404AndCachesResolvedModel() async throws {
+        let session = makeStubSession()
+        let service = CloudDictationService(session: session)
+        let settings = AppSettings(provider: .openai, enableAICleanup: false, openAISTTModel: "gpt-4o-mini-transcribe")
+
+        final class TraceBox: @unchecked Sendable {
+            var models: [String] = []
+        }
+        let trace = TraceBox()
+
+        StubURLProtocol.setHandler { request in
+            let bodyText = String(decoding: TestHTTPHelpers.readBody(from: request), as: UTF8.self)
+            if bodyText.contains("name=\"model\"\r\n\r\ngpt-4o-mini-transcribe\r\n") {
+                trace.models.append("gpt-4o-mini-transcribe")
+                return (
+                    TestHTTPHelpers.makeResponse(url: request.url!, statusCode: 404),
+                    Data(#"{"error":{"message":"The model gpt-4o-mini-transcribe does not exist"}}"#.utf8)
+                )
+            }
+            if bodyText.contains("name=\"model\"\r\n\r\ngpt-transcribe\r\n") {
+                trace.models.append("gpt-transcribe")
+                return (TestHTTPHelpers.makeResponse(url: request.url!), Data(#"{"text":"stt fallback ok"}"#.utf8))
+            }
+            XCTFail("Unexpected STT request body: \(bodyText)")
+            throw URLError(.badURL)
+        }
+
+        let first = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(first.modelName, "gpt-transcribe")
+        XCTAssertEqual(first.polishedText, "stt fallback ok")
+        XCTAssertEqual(trace.models, ["gpt-4o-mini-transcribe", "gpt-transcribe"])
+
+        trace.models = []
+        let second = try await service.processAudio(wavData: Data("WAV".utf8), settings: settings, apiKey: "oai-key", onStage: { _ in })
+        XCTAssertEqual(second.modelName, "gpt-transcribe")
+        XCTAssertEqual(trace.models, ["gpt-transcribe"])
+    }
 }
 
 private final class InMemorySecretStore: SecretStoring, @unchecked Sendable {
